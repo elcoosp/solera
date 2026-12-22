@@ -1,11 +1,11 @@
-# Binaries
-solerad
-eval
+# Binaries (root-level only)
+/solerad
+/eval
 
 # Generated artifacts
-figures/
-eval_results.csv
-dashboard.json
+/figures/
+/eval_results.csv
+/dashboard.json
 
 # macOS
 .DS_Store
