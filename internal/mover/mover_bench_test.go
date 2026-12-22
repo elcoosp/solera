@@ -1,0 +1,69 @@
+package mover
+
+import (
+	"context"
+	"testing"
+
+	"solera/internal/device"
+	"solera/internal/pool"
+	"solera/internal/segment"
+)
+
+func BenchmarkMoverPutGet(b *testing.B) {
+	dev := device.NewMemDevice(1 << 22)
+	seg, err := segment.Open(dev, 1<<22)
+	if err != nil {
+		b.Fatal(err)
+	}
+	p := pool.New(64<<10, 64, 4)
+	m := New(p, seg)
+	ctx := context.Background()
+
+	key := [32]byte{1: 0x1}
+	data := make([]byte, 64<<10)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := m.Put(ctx, key, data); err != nil {
+			b.Fatal(err)
+		}
+		h, err := m.Get(ctx, key)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := m.Release(h); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkMoverDemotePromote(b *testing.B) {
+	dev := device.NewMemDevice(1 << 22)
+	seg, err := segment.Open(dev, 1<<22)
+	if err != nil {
+		b.Fatal(err)
+	}
+	p := pool.New(64<<10, 64, 4)
+	m := New(p, seg)
+	ctx := context.Background()
+
+	key := [32]byte{1: 0x1}
+	data := make([]byte, 64<<10)
+	if err := m.Put(ctx, key, data); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := m.DemoteOne(ctx); err != nil {
+			continue
+		}
+		h, err := m.Get(ctx, key)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := m.Release(h); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
