@@ -28,3 +28,7 @@
 {"commit":"e6e71b4","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64 Apple M4","cmd":"go run ./cmd/loadgen -mode miss","raw_path":"bench/raw/loadgen.txt","benchmark":"Loadgen-miss","metric":"p50_ns","value":117625}
 {"commit":"e6e71b4","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64 Apple M4","cmd":"go run ./cmd/loadgen -mode miss","raw_path":"bench/raw/loadgen.txt","benchmark":"Loadgen-miss","metric":"p99_ns","value":3816250}
 {"commit":"e6e71b4","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64 Apple M4","cmd":"go run ./cmd/loadgen -mode miss","raw_path":"bench/raw/loadgen.txt","benchmark":"Loadgen-miss","metric":"p999_ns","value":7722125}
+{"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"ops","value":24690467}
+{"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"bad_reads","value":0}
+{"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"fds_final","value":5}
+{"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"goroutines_final","value":1}
