@@ -171,30 +171,45 @@
   },
   {
     "id": "SO-P4-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G4",
     "deps": [
       "SO-P3-02"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/mover/zero_alloc_test.go",
+      "internal/pool/pool_test.go",
+      "bench/ledger.jsonl"
+    ]
   },
   {
     "id": "SO-P4-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G4",
     "deps": [
       "SO-P4-01"
     ],
-    "evidence": []
+    "evidence": [
+      "bench/ledger.sh",
+      "bench/ledger.jsonl",
+      "bench/raw/bench-e6e71b4.txt",
+      "bench/raw/profile-get.txt",
+      "docs/CLAIMS.md",
+      "cmd/claims/main.go"
+    ]
   },
   {
     "id": "SO-P4-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G4",
     "deps": [
       "SO-P4-02"
     ],
-    "evidence": []
+    "evidence": [
+      "cmd/loadgen/main.go",
+      "bench/raw/loadgen.txt",
+      "bench/ledger.jsonl"
+    ]
   },
   {
     "id": "SO-P5-01",
