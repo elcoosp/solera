@@ -3,7 +3,7 @@ package policy
 import (
 	"testing"
 
-	"solera/internal/trace"
+	"github.com/elcoosp/solera/internal/trace"
 )
 
 // TestTouchHeatOrder: the coldest unpinned key is the demotion candidate;

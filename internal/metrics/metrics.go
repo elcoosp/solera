@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elcoosp/solera/internal/pool"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
-	"solera/internal/pool"
 )
 
 var otelMeter metric.Meter = noop.Meter{} // replaced by SetMeterProvider

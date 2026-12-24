@@ -8,7 +8,7 @@ import (
 	"container/list"
 	"sort"
 
-	"solera/internal/trace"
+	"github.com/elcoosp/solera/internal/trace"
 )
 
 // Stats is the result of simulating one policy over one trace.

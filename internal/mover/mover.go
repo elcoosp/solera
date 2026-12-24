@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elcoosp/solera/internal/arena"
+	"github.com/elcoosp/solera/internal/policy"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
+	"github.com/elcoosp/solera/internal/trace"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	otelnoop "go.opentelemetry.io/otel/trace/noop"
-	"solera/internal/arena"
-	"solera/internal/policy"
-	"solera/internal/pool"
-	"solera/internal/segment"
-	"solera/internal/trace"
 )
 
 var otelTracer oteltrace.Tracer = otelnoop.Tracer{} // replaced by SetTracerProvider

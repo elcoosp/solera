@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"solera/internal/trace"
+	"github.com/elcoosp/solera/internal/trace"
 )
 
 func TestBeladyOptimalNeverWorseThanLRU(t *testing.T) {

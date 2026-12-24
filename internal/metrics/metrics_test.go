@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"solera/internal/pool"
+	"github.com/elcoosp/solera/internal/pool"
 )
 
 func TestCollect(t *testing.T) {

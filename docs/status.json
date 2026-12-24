@@ -1,0 +1,198 @@
+[
+  {
+    "id": "SO-P0-01",
+    "status": "done",
+    "gate": "G0",
+    "deps": [],
+    "evidence": [
+      "docs/AUDIT.md",
+      "internal/mover/exclusive_invariant_test.go",
+      "internal/mover/durability_test.go",
+      "internal/mover/zero_alloc_test.go",
+      "internal/device/direct_alignment_test.go",
+      "internal/segment/gc_determinism_test.go",
+      "internal/eval/determinism_test.go",
+      "client/conn_test.go",
+      "client/goleak_test.go",
+      "internal/proto/limits_test.go"
+    ]
+  },
+  {
+    "id": "SO-P0-02",
+    "status": "done",
+    "gate": "G0",
+    "deps": [
+      "SO-P0-01"
+    ],
+    "evidence": [
+      ".github/workflows/ci.yml",
+      "Makefile",
+      "go.mod"
+    ]
+  },
+  {
+    "id": "SO-P0-03",
+    "status": "done",
+    "gate": "G0",
+    "deps": [
+      "SO-P0-01"
+    ],
+    "evidence": [
+      "internal/*/goleak_test.go",
+      "client/goleak_test.go"
+    ]
+  },
+  {
+    "id": "SO-P1-01",
+    "status": "pending",
+    "gate": "G1",
+    "deps": [
+      "SO-P0-03"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P1-02",
+    "status": "pending",
+    "gate": "G1",
+    "deps": [
+      "SO-P1-01"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P1-03",
+    "status": "pending",
+    "gate": "G1",
+    "deps": [
+      "SO-P1-02"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P1-04",
+    "status": "pending",
+    "gate": "G1",
+    "deps": [
+      "SO-P1-03"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P2-01",
+    "status": "pending",
+    "gate": "G2",
+    "deps": [
+      "SO-P1-04"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P2-02",
+    "status": "pending",
+    "gate": "G2",
+    "deps": [
+      "SO-P2-01"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P2-03",
+    "status": "pending",
+    "gate": "G2",
+    "deps": [
+      "SO-P2-02"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P3-01",
+    "status": "pending",
+    "gate": "G3",
+    "deps": [
+      "SO-P2-03"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P3-02",
+    "status": "pending",
+    "gate": "G3",
+    "deps": [
+      "SO-P3-01"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P4-01",
+    "status": "pending",
+    "gate": "G4",
+    "deps": [
+      "SO-P3-02"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P4-02",
+    "status": "pending",
+    "gate": "G4",
+    "deps": [
+      "SO-P4-01"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P4-03",
+    "status": "pending",
+    "gate": "G4",
+    "deps": [
+      "SO-P4-02"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P5-01",
+    "status": "pending",
+    "gate": "G5",
+    "deps": [
+      "SO-P4-03"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P5-02",
+    "status": "pending",
+    "gate": "G5",
+    "deps": [
+      "SO-P5-01"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P5-03",
+    "status": "pending",
+    "gate": "G5",
+    "deps": [
+      "SO-P5-02"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P6-01",
+    "status": "pending",
+    "gate": "G6",
+    "deps": [
+      "SO-P5-03"
+    ],
+    "evidence": []
+  },
+  {
+    "id": "SO-P6-02",
+    "status": "pending",
+    "gate": "G6",
+    "deps": [
+      "SO-P6-01"
+    ],
+    "evidence": []
+  }
+]

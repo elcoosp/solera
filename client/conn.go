@@ -9,7 +9,7 @@ import (
 	"net"
 	"sync"
 
-	"solera/internal/proto"
+	"github.com/elcoosp/solera/internal/proto"
 )
 
 var (

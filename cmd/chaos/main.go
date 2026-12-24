@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"solera/internal/chaos"
+	"github.com/elcoosp/solera/internal/chaos"
 )
 
 func main() {
