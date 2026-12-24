@@ -143,7 +143,9 @@ func (b *belady) evictBeladyAt(cur int) [32]byte {
 		if nu == -1 {
 			nu = 1 << 30 // never used again: furthest possible
 		}
-		if !found || nu > best {
+		// Ties break on the smallest key so eviction never depends on map
+		// iteration order (I5).
+		if !found || nu > best || (nu == best && bytes.Compare(k[:], victim[:]) < 0) {
 			best = nu
 			victim = k
 			found = true
