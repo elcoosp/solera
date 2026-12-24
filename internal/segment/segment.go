@@ -10,7 +10,7 @@ import (
 	"hash/crc32"
 	"sync"
 
-	"solera/internal/device"
+	"github.com/elcoosp/solera/internal/device"
 )
 
 // ErrTorn is returned when a record's CRC check fails (torn write).

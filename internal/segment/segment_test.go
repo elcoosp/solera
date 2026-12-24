@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"solera/internal/device"
+	"github.com/elcoosp/solera/internal/device"
 )
 
 // TestAppendRead is the S05 acceptance path: records appended to a segment are

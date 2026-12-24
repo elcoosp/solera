@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"io"
 
-	"solera/internal/arena"
+	"github.com/elcoosp/solera/internal/arena"
 )
 
 // Handle references a block in the shared arena.

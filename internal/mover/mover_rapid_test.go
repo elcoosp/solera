@@ -7,9 +7,9 @@ import (
 
 	"pgregory.net/rapid"
 
-	"solera/internal/device"
-	"solera/internal/pool"
-	"solera/internal/segment"
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
 )
 
 // TestMoverPutGetRoundTrip is a property-based test: for any key and data,

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"solera/internal/arena"
+	"github.com/elcoosp/solera/internal/arena"
 )
 
 func TestRoundTrip(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"solera/internal/device"
+	"github.com/elcoosp/solera/internal/device"
 )
 
 func gcCompactOrder(t *testing.T) []byte {

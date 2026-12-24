@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"solera/internal/device"
-	"solera/internal/pool"
-	"solera/internal/segment"
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
 )
 
 // TestExclusiveInvariant is the I1 gate: under concurrent promote, demote,

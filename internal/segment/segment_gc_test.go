@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"solera/internal/device"
+	"github.com/elcoosp/solera/internal/device"
 )
 
 // TestGCIntactAfter10x is the S07 acceptance test: after writing 10x segment

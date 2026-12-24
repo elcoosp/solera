@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"solera/internal/trace"
+	"github.com/elcoosp/solera/internal/trace"
 )
 
 // Result is a named Stats with the workload label.

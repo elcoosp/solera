@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"sync"
 
-	"solera/internal/arena"
-	"solera/internal/index"
+	"github.com/elcoosp/solera/internal/arena"
+	"github.com/elcoosp/solera/internal/index"
 )
 
 var (

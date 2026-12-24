@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"solera/internal/device"
-	"solera/internal/mover"
-	"solera/internal/pool"
-	"solera/internal/segment"
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/mover"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
 )
 
 // TestKill9Chaos runs 1000 iterations of random Put/Get/Delete/Demote ops with

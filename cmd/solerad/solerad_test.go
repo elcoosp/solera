@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"solera/internal/device"
-	"solera/internal/mover"
-	"solera/internal/pool"
-	"solera/internal/proto"
-	"solera/internal/segment"
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/mover"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/proto"
+	"github.com/elcoosp/solera/internal/segment"
 )
 
 func TestClientCrashFreesPins(t *testing.T) {

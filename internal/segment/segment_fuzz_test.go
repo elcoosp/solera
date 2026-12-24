@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"solera/internal/device"
+	"github.com/elcoosp/solera/internal/device"
 )
 
 // FuzzSegment exercises Append/Read with arbitrary inputs to ensure CRC32

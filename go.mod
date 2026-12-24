@@ -1,4 +1,4 @@
-module solera
+module github.com/elcoosp/solera
 
 go 1.27
 

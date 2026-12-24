@@ -9,7 +9,7 @@ import (
 	"container/list"
 	"sync"
 
-	"solera/internal/trace"
+	"github.com/elcoosp/solera/internal/trace"
 )
 
 const nbuckets = 8

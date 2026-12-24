@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"solera/internal/device"
-	"solera/internal/pool"
-	"solera/internal/segment"
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
 )
 
 // TestZeroAllocGet is the I3 gate on the product's warm DRAM Get hit path.

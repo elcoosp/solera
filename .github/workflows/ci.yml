@@ -1,44 +1,58 @@
-name: CI
+name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          check-latest: true
           cache: true
-
-      - name: Go fmt
-        run: go fmt ./...
-
-      - name: Go vet
-        run: go vet ./...
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v7
+      - run: go build ./...
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l .)"
+      - uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.16.0
           args: --timeout 5m ./...
+      - run: go test -race -count=2 ./...
+      - name: I3 zero-alloc gate
+        run: go test -run 'TestZeroAllocGet|TestGetZeroAllocs' ./...
+      - name: I1 exclusive gate
+        run: go test -race -run TestExclusiveInvariant ./internal/mover/
+      - name: I2 durability gate
+        run: go test -run 'TestAckedPutIsFsynced|TestAckedPutSurvivesRestart' ./internal/mover/
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
-      - name: Go test (race detector)
-        run: go test -race -count=1 ./...
-
-      - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-        continue-on-error: true
+  fuzz-nightly:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -fuzz=Fuzz -fuzztime=10m ./internal/proto/
+      - run: go test -fuzz=Fuzz -fuzztime=10m ./internal/segment/
+      - run: go test -fuzz=Fuzz -fuzztime=10m ./internal/index/
+      - run: go test -fuzz=Fuzz -fuzztime=10m ./internal/pool/

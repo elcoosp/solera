@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"solera/internal/eval"
+	"github.com/elcoosp/solera/internal/eval"
 )
 
 func main() {

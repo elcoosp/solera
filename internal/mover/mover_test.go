@@ -9,10 +9,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"solera/internal/device"
-	"solera/internal/policy"
-	"solera/internal/pool"
-	"solera/internal/segment"
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/policy"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
 )
 
 // faultDevice wraps a Device and injects write/read failures and payload

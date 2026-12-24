@@ -9,7 +9,7 @@ import (
 	"errors"
 	"sync"
 
-	"solera/internal/device"
+	"github.com/elcoosp/solera/internal/device"
 )
 
 var (
