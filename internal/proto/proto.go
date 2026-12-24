@@ -73,8 +73,25 @@ type Frame struct {
 	Data []byte
 }
 
-// Encode writes the frame to w.
+// knownOp reports whether op is a defined wire operation.
+func knownOp(op Op) bool {
+	switch op {
+	case OpPut, OpGet, OpDel, OpRel, OpOK, OpErr, OpData, OpNotFound:
+		return true
+	default:
+		return false
+	}
+}
+
+// Encode writes the frame to w. A frame whose data exceeds MaxData, or whose
+// op is undefined, is rejected before any bytes are written.
 func (f *Frame) Encode(w io.Writer) error {
+	if len(f.Data) > MaxData {
+		return errLarge
+	}
+	if !knownOp(f.Op) {
+		return errFrame
+	}
 	var buf [headerSize]byte
 	binary.LittleEndian.PutUint16(buf[0:2], magic)
 	buf[2] = byte(f.Op)
@@ -109,6 +126,9 @@ func Decode(r io.Reader) (Frame, error) {
 		return f, errMagic
 	}
 	f.Op = Op(hdr[2])
+	if !knownOp(f.Op) {
+		return f, errFrame
+	}
 	f.Seq = binary.LittleEndian.Uint32(hdr[4:8])
 	datalen := binary.LittleEndian.Uint32(hdr[8:12])
 	if datalen > MaxData {

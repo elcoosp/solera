@@ -141,21 +141,33 @@
   },
   {
     "id": "SO-P3-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G3",
     "deps": [
       "SO-P2-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/proto/proto.go",
+      "internal/proto/limits_test.go",
+      "client/conn.go",
+      "client/conn_test.go",
+      "client/concurrent_test.go"
+    ]
   },
   {
     "id": "SO-P3-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G3",
     "deps": [
       "SO-P3-01"
     ],
-    "evidence": []
+    "evidence": [
+      "cmd/solerad/main.go",
+      "cmd/solerad/peercred_darwin.go",
+      "cmd/solerad/peercred_linux.go",
+      "cmd/solerad/peercred_other.go",
+      "cmd/solerad/serve_test.go"
+    ]
   },
   {
     "id": "SO-P4-01",

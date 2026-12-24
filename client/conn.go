@@ -1,5 +1,12 @@
 // Package client provides the Solera client connection over a Unix domain
 // socket using the binary wire protocol.
+//
+// A Conn owns exactly one reader goroutine for its lifetime: it demultiplexes
+// responses by sequence number to the waiting caller. Requests are serialized
+// on the write side, bounded by maxPending, and every call carries a deadline
+// derived from its context (defaultCallTimeout when the context has none). A
+// timed-out call does not leak a goroutine: its pending entry is removed and
+// the shared reader keeps running until the connection is closed.
 package client
 
 import (
@@ -8,8 +15,14 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/elcoosp/solera/internal/proto"
+)
+
+const (
+	maxPending         = 128
+	defaultCallTimeout = 5 * time.Second
 )
 
 var (
@@ -17,63 +30,151 @@ var (
 	errUnexpected = errors.New("solera: unexpected response")
 	errServer     = errors.New("solera: server error")
 	errTimeout    = errors.New("solera: operation timed out")
+	errTooMany    = errors.New("solera: too many in-flight requests")
 )
 
 // Handle references a block in the shared arena.
 type Handle = proto.Handle
 
-// Conn is a client connection to solerad over UDS.
-type Conn struct {
-	conn   net.Conn
-	mu     sync.Mutex
-	seq    uint32
-	closed bool
+type result struct {
+	frame proto.Frame
+	err   error
 }
 
-// Dial connects to solerad at addr (a UDS path).
+// Conn is a client connection to solerad over UDS.
+type Conn struct {
+	conn net.Conn
+
+	wmu sync.Mutex // serializes frame writes
+
+	mu      sync.Mutex
+	seq     uint32
+	closed  bool
+	pending map[uint32]chan result
+
+	closeOnce sync.Once
+}
+
+// Dial connects to solerad at addr (a UDS path) and starts the reader
+// goroutine owned by the connection.
 func Dial(addr string) (*Conn, error) {
 	c, err := net.Dial("unix", addr)
 	if err != nil {
 		return nil, fmt.Errorf("solera: dial %s: %w", addr, err)
 	}
-	return &Conn{conn: c}, nil
+	conn := &Conn{conn: c, pending: make(map[uint32]chan result)}
+	go conn.readLoop()
+	return conn, nil
 }
 
-func (c *Conn) nextSeq() uint32 {
+// readLoop decodes responses and routes them to the caller waiting on the
+// matching sequence number. It exits when the connection is closed or errors.
+func (c *Conn) readLoop() {
+	for {
+		f, err := proto.Decode(c.conn)
+		if err != nil {
+			c.failPending(err)
+			return
+		}
+		c.mu.Lock()
+		ch, ok := c.pending[f.Seq]
+		if ok {
+			delete(c.pending, f.Seq)
+		}
+		c.mu.Unlock()
+		if ok {
+			ch <- result{frame: f}
+		}
+	}
+}
+
+func (c *Conn) failPending(err error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.seq++
-	return c.seq
+	c.closed = true
+	for seq, ch := range c.pending {
+		ch <- result{err: err}
+		delete(c.pending, seq)
+	}
+	c.mu.Unlock()
 }
 
-func (c *Conn) closedCheck() error {
+func (c *Conn) nextSeq() (uint32, chan result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return errClosed
+		return 0, nil, errClosed
 	}
-	return nil
+	if len(c.pending) >= maxPending {
+		return 0, nil, errTooMany
+	}
+	c.seq++
+	seq := c.seq
+	ch := make(chan result, 1)
+	c.pending[seq] = ch
+	return seq, ch, nil
+}
+
+func (c *Conn) dropPending(seq uint32) {
+	c.mu.Lock()
+	delete(c.pending, seq)
+	c.mu.Unlock()
+}
+
+// roundTrip sends f and waits for the response with the matching sequence.
+func (c *Conn) roundTrip(ctx context.Context, f proto.Frame) (proto.Frame, error) {
+	if err := ctx.Err(); err != nil {
+		return proto.Frame{}, fmt.Errorf("solera: context error: %w", err)
+	}
+	seq, ch, err := c.nextSeq()
+	if err != nil {
+		return proto.Frame{}, err
+	}
+	f.Seq = seq
+
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(defaultCallTimeout)
+	}
+	c.wmu.Lock()
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		c.wmu.Unlock()
+		c.dropPending(seq)
+		return proto.Frame{}, fmt.Errorf("solera: set write deadline: %w", err)
+	}
+	encErr := f.Encode(c.conn)
+	c.wmu.Unlock()
+	if encErr != nil {
+		c.dropPending(seq)
+		return proto.Frame{}, fmt.Errorf("solera: encode frame: %w", encErr)
+	}
+
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return proto.Frame{}, r.err
+		}
+		return r.frame, nil
+	case <-ctx.Done():
+		c.dropPending(seq)
+		return proto.Frame{}, errTimeout
+	case <-timer.C:
+		c.dropPending(seq)
+		return proto.Frame{}, errTimeout
+	}
 }
 
 // Put stores data under key.
 func (c *Conn) Put(ctx context.Context, key [32]byte, data []byte) error {
-	if err := c.closedCheck(); err != nil {
-		return err
-	}
-	if uint32(len(data)) > proto.MaxData {
+	if len(data) > proto.MaxData {
 		return errors.New("solera: data too large")
 	}
-	seq := c.nextSeq()
-	f := proto.Frame{Op: proto.OpPut, Seq: seq, Key: key, Data: data}
-	if err := f.Encode(c.conn); err != nil {
-		c.markClosed()
-		return fmt.Errorf("solera: encode put frame: %w", err)
-	}
-	r, err := c.readResponse(ctx, seq)
+	r, err := c.roundTrip(ctx, proto.Frame{Op: proto.OpPut, Key: key, Data: data})
 	if err != nil {
-		return fmt.Errorf("solera: read put response: %w", err)
+		return fmt.Errorf("solera: put: %w", err)
 	}
-	if r.Op == proto.OpErr {
+	if r.Op != proto.OpOK {
 		return errServer
 	}
 	return nil
@@ -82,18 +183,9 @@ func (c *Conn) Put(ctx context.Context, key [32]byte, data []byte) error {
 // Get pins the block for key and returns a handle plus the block bytes read
 // from the shared arena.
 func (c *Conn) Get(ctx context.Context, key [32]byte) (Handle, []byte, error) {
-	if err := c.closedCheck(); err != nil {
-		return Handle{}, nil, err
-	}
-	seq := c.nextSeq()
-	f := proto.Frame{Op: proto.OpGet, Seq: seq, Key: key}
-	if err := f.Encode(c.conn); err != nil {
-		c.markClosed()
-		return Handle{}, nil, fmt.Errorf("solera: encode get frame: %w", err)
-	}
-	r, err := c.readResponse(ctx, seq)
+	r, err := c.roundTrip(ctx, proto.Frame{Op: proto.OpGet, Key: key})
 	if err != nil {
-		return Handle{}, nil, fmt.Errorf("solera: read get response: %w", err)
+		return Handle{}, nil, fmt.Errorf("solera: get: %w", err)
 	}
 	switch r.Op {
 	case proto.OpErr:
@@ -109,28 +201,18 @@ func (c *Conn) Get(ctx context.Context, key [32]byte) (Handle, []byte, error) {
 			return Handle{}, nil, fmt.Errorf("solera: decode handle: %w", err)
 		}
 		return h, r.Data[16:], nil
-	case proto.OpPut, proto.OpGet, proto.OpDel, proto.OpRel, proto.OpOK:
+	default:
 		return Handle{}, nil, errUnexpected
 	}
-	return Handle{}, nil, errUnexpected
 }
 
 // Release unpins the block referenced by h.
 func (c *Conn) Release(h Handle) error {
-	if err := c.closedCheck(); err != nil {
-		return err
-	}
-	seq := c.nextSeq()
-	f := proto.Frame{Op: proto.OpRel, Seq: seq, Data: proto.EncodeHandle(h)}
-	if err := f.Encode(c.conn); err != nil {
-		c.markClosed()
-		return fmt.Errorf("solera: encode release frame: %w", err)
-	}
-	r, err := c.readResponse(context.Background(), seq)
+	r, err := c.roundTrip(context.Background(), proto.Frame{Op: proto.OpRel, Data: proto.EncodeHandle(h)})
 	if err != nil {
-		return fmt.Errorf("solera: read release response: %w", err)
+		return fmt.Errorf("solera: release: %w", err)
 	}
-	if r.Op == proto.OpErr {
+	if r.Op != proto.OpOK {
 		return errServer
 	}
 	return nil
@@ -138,71 +220,28 @@ func (c *Conn) Release(h Handle) error {
 
 // Delete removes key from the cache.
 func (c *Conn) Delete(ctx context.Context, key [32]byte) error {
-	if err := c.closedCheck(); err != nil {
-		return err
-	}
-	seq := c.nextSeq()
-	f := proto.Frame{Op: proto.OpDel, Seq: seq, Key: key}
-	if err := f.Encode(c.conn); err != nil {
-		c.markClosed()
-		return fmt.Errorf("solera: encode delete frame: %w", err)
-	}
-	r, err := c.readResponse(ctx, seq)
+	r, err := c.roundTrip(ctx, proto.Frame{Op: proto.OpDel, Key: key})
 	if err != nil {
-		return fmt.Errorf("solera: read delete response: %w", err)
+		return fmt.Errorf("solera: delete: %w", err)
 	}
-	if r.Op == proto.OpErr {
+	if r.Op != proto.OpOK {
 		return errServer
 	}
 	return nil
 }
 
-// Close closes the connection. The server releases any pins held by this
-// client on close (client crash frees its pins).
+// Close closes the connection and unblocks the reader. Any in-flight calls
+// receive an error.
 func (c *Conn) Close() error {
-	c.mu.Lock()
-	if c.closed {
+	var cerr error
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
+		c.closed = true
 		c.mu.Unlock()
-		return nil
-	}
-	c.closed = true
-	c.mu.Unlock()
-	if err := c.conn.Close(); err != nil {
-		return fmt.Errorf("solera: close conn: %w", err)
+		cerr = c.conn.Close()
+	})
+	if cerr != nil {
+		return fmt.Errorf("solera: close conn: %w", cerr)
 	}
 	return nil
-}
-
-func (c *Conn) markClosed() {
-	c.mu.Lock()
-	c.closed = true
-	c.mu.Unlock()
-}
-
-func (c *Conn) readResponse(ctx context.Context, seq uint32) (proto.Frame, error) {
-	type result struct {
-		frame proto.Frame
-		err   error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		for {
-			f, err := proto.Decode(c.conn)
-			if err != nil {
-				ch <- result{err: err}
-				return
-			}
-			if f.Seq == seq {
-				ch <- result{frame: f}
-				return
-			}
-			// Unexpected frame for another seq; ignore.
-		}
-	}()
-	select {
-	case <-ctx.Done():
-		return proto.Frame{}, errTimeout
-	case r := <-ch:
-		return r.frame, r.err
-	}
 }
