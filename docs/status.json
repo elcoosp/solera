@@ -99,30 +99,45 @@
   },
   {
     "id": "SO-P2-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G2",
     "deps": [
       "SO-P1-04"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/device/device.go",
+      "internal/device/device_direct_linux.go",
+      "internal/device/device_direct_darwin.go",
+      "internal/device/device_direct_stub.go",
+      "internal/device/direct_alignment_test.go"
+    ]
   },
   {
     "id": "SO-P2-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G2",
     "deps": [
       "SO-P2-01"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/device/device.go",
+      "internal/chaos/chaos.go",
+      "internal/chaos/ioerror_test.go"
+    ]
   },
   {
     "id": "SO-P2-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G2",
     "deps": [
       "SO-P2-02"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/arena/arena.go",
+      "internal/arena/arena_fuzz_test.go",
+      "README.md",
+      "docs/architecture.md"
+    ]
   },
   {
     "id": "SO-P3-01",
