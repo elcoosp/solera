@@ -25,6 +25,8 @@
   deadline (`writeTimeout` 5 s); an idle or slow client is disconnected.
 - Concurrent connections are bounded (`maxConns` 1024); excess connections are
   closed instead of spawning unbounded handler goroutines.
+- Optional per-connection token bucket (`-conn-rate` requests/s, `-conn-burst`);
+  over-limit requests receive `OpErr`. Off by default.
 - Client-side: in-flight requests are bounded (`maxPending` 128) and each call
   has a deadline (context deadline or 5 s default).
 
@@ -73,4 +75,4 @@ vulnerabilities.
 - [x] No client-supplied filesystem paths
 - [x] govulncheck clean (pinned version)
 - [x] Tenant isolation verdict documented (single-tenant, not multi-tenant)
-- [ ] Rate limiting per client (not implemented; bounded concurrency only)
+- [x] Per-connection rate limiting (`-conn-rate` / `-conn-burst`; opt-in)

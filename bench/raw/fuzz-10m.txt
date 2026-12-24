@@ -1,0 +1,30 @@
+=== proto ===
+fuzz: elapsed: 9m57s, execs: 24726828 (39090/sec), new interesting: 4 (total: 13)
+fuzz: elapsed: 10m0s, execs: 24854584 (42587/sec), new interesting: 4 (total: 13)
+fuzz: elapsed: 10m0s, execs: 24854584 (0/sec), new interesting: 4 (total: 13)
+PASS
+ok  	github.com/elcoosp/solera/internal/proto	601.522s
+=== segment ===
+fuzz: elapsed: 9m57s, execs: 1323088 (2427/sec), new interesting: 53 (total: 107)
+fuzz: elapsed: 10m0s, execs: 1333681 (3531/sec), new interesting: 53 (total: 107)
+fuzz: elapsed: 10m0s, execs: 1333681 (0/sec), new interesting: 53 (total: 107)
+PASS
+ok  	github.com/elcoosp/solera/internal/segment	602.973s
+=== index ===
+fuzz: elapsed: 9m57s, execs: 8929110 (14161/sec), new interesting: 61 (total: 97)
+fuzz: elapsed: 10m0s, execs: 8988206 (19704/sec), new interesting: 61 (total: 97)
+fuzz: elapsed: 10m0s, execs: 8988206 (0/sec), new interesting: 61 (total: 97)
+PASS
+ok  	github.com/elcoosp/solera/internal/index	606.100s
+=== pool ===
+fuzz: elapsed: 9m57s, execs: 17524 (0/sec), new interesting: 88 (total: 105)
+fuzz: elapsed: 10m0s, execs: 17534 (3/sec), new interesting: 89 (total: 106)
+fuzz: elapsed: 10m1s, execs: 17534 (0/sec), new interesting: 89 (total: 106)
+PASS
+ok  	github.com/elcoosp/solera/internal/pool	701.966s
+=== arena ===
+fuzz: elapsed: 9m57s, execs: 5400446 (11408/sec), new interesting: 12 (total: 50)
+fuzz: elapsed: 10m0s, execs: 5438256 (12599/sec), new interesting: 12 (total: 50)
+fuzz: elapsed: 10m0s, execs: 5438256 (0/sec), new interesting: 12 (total: 50)
+PASS
+ok  	github.com/elcoosp/solera/internal/arena	604.374s

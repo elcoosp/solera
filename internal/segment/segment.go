@@ -140,6 +140,16 @@ func (s *Segment) AppendRecord(key [32]byte, data []byte, flags Flags) (int64, e
 	if off+recSize > s.max {
 		return 0, ErrFull
 	}
+	if err := s.writeRecordLocked(off, key, data, flags); err != nil {
+		return 0, err
+	}
+	s.size = off + recSize
+	return off, nil
+}
+
+// writeRecordLocked writes one framed record at off and fsyncs. Caller holds
+// s.mu and has already checked that off+recordSize <= s.max.
+func (s *Segment) writeRecordLocked(off int64, key [32]byte, data []byte, flags Flags) error {
 	crc := crcHeader(key, uint32(len(data)), flags, data)
 	var header [headerSize]byte
 	copy(header[:32], key[:])
@@ -147,18 +157,50 @@ func (s *Segment) AppendRecord(key [32]byte, data []byte, flags Flags) (int64, e
 	binary.LittleEndian.PutUint32(header[36:40], crc)
 	binary.LittleEndian.PutUint32(header[40:44], uint32(flags))
 	if _, err := s.dev.WriteAt(header[:], off); err != nil {
-		return 0, fmt.Errorf("solera: segment write header at %d: %w", off, err)
+		return fmt.Errorf("solera: segment write header at %d: %w", off, err)
 	}
 	if len(data) > 0 {
 		if _, err := s.dev.WriteAt(data, off+headerSize); err != nil {
-			return 0, fmt.Errorf("solera: segment write data at %d: %w", off+headerSize, err)
+			return fmt.Errorf("solera: segment write data at %d: %w", off+headerSize, err)
 		}
 	}
 	if err := s.dev.Sync(); err != nil {
-		return 0, fmt.Errorf("solera: segment sync at %d: %w", off, err)
+		return fmt.Errorf("solera: segment sync at %d: %w", off, err)
 	}
-	s.size = off + recSize
-	return off, nil
+	return nil
+}
+
+// RewriteRecord is one record to lay down during Rewrite.
+type RewriteRecord struct {
+	Key   [32]byte
+	Data  []byte
+	Flags Flags
+}
+
+// Rewrite replaces the whole log with recs in order, starting at offset 0, and
+// returns each record's new offset. It is how compaction reclaims stale
+// records. The caller must ensure no reader relies on old offsets afterwards.
+func (s *Segment) Rewrite(recs []RewriteRecord) ([]int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	offs := make([]int64, len(recs))
+	off := int64(0)
+	for i, r := range recs {
+		if len(r.Data) > maxRecord {
+			return nil, ErrTooLarge
+		}
+		recSize := int64(headerSize) + int64(len(r.Data))
+		if off+recSize > s.max {
+			return nil, ErrFull
+		}
+		if err := s.writeRecordLocked(off, r.Key, r.Data, r.Flags); err != nil {
+			return nil, err
+		}
+		offs[i] = off
+		off += recSize
+	}
+	s.size = off
+	return offs, nil
 }
 
 // Read reads the record at offset, verifying its CRC and key. A mismatched CRC

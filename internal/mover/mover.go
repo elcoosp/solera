@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -241,7 +242,7 @@ func (m *Mover) Put(ctx context.Context, key [32]byte, data []byte) error {
 			}
 			return nil
 		}
-		off, err := m.seg.Append(key, data)
+		off, err := m.appendLocked(key, data, segment.FlagData)
 		if err != nil {
 			return fmt.Errorf("solera: segment append: %w", err)
 		}
@@ -263,7 +264,7 @@ func (m *Mover) Put(ctx context.Context, key [32]byte, data []byte) error {
 	}
 	copy(d, data)
 	// Write-ahead: the record is fsynced before the Put is acknowledged.
-	off, err := m.seg.Append(key, data)
+	off, err := m.appendLocked(key, data, segment.FlagData)
 	if err != nil {
 		_ = m.pool.FreeBlock(h)
 		return fmt.Errorf("solera: segment append: %w", err)
@@ -319,7 +320,7 @@ func (m *Mover) Delete(ctx context.Context, key [32]byte) error {
 		return ErrBusy
 	}
 	// Write-ahead tombstone so a deleted key is never resurrected by replay.
-	if _, err := m.seg.AppendTombstone(key); err != nil {
+	if _, err := m.appendLocked(key, nil, segment.FlagTombstone); err != nil {
 		return fmt.Errorf("solera: segment tombstone: %w", err)
 	}
 	if b.tier == ResDRAM || b.tier == ResBoth {
@@ -385,6 +386,60 @@ func (m *Mover) DemoteOne(ctx context.Context) error {
 		delete(m.dramTo, victim.dram.Offset)
 	}
 	victim.gen++
+	return nil
+}
+
+// appendLocked appends a record, compacting the log once if it is full.
+// Caller holds m.mu.
+func (m *Mover) appendLocked(key [32]byte, data []byte, flags segment.Flags) (int64, error) {
+	off, err := m.seg.AppendRecord(key, data, flags)
+	if err == nil {
+		return off, nil
+	}
+	if !errors.Is(err, segment.ErrFull) {
+		return 0, fmt.Errorf("solera: segment append: %w", err)
+	}
+	if cerr := m.compactLocked(); cerr != nil {
+		return 0, fmt.Errorf("solera: log full and compaction failed: %w", cerr)
+	}
+	off, err = m.seg.AppendRecord(key, data, flags)
+	if err != nil {
+		return 0, fmt.Errorf("solera: segment append after compaction: %w", err)
+	}
+	return off, nil
+}
+
+// Compact rewrites the log with only the live keys in sorted order, dropping
+// stale records and tombstones, and updates every key's log offset.
+func (m *Mover) Compact() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.compactLocked()
+}
+
+// compactLocked is Compact with m.mu already held.
+func (m *Mover) compactLocked() error {
+	keys := make([][32]byte, 0, len(m.meta))
+	for key := range m.meta {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return bytes.Compare(keys[i][:], keys[j][:]) < 0 })
+	recs := make([]segment.RewriteRecord, 0, len(keys))
+	for _, key := range keys {
+		b := m.meta[key]
+		r, err := m.seg.ReadRecord(b.nvme)
+		if err != nil {
+			return fmt.Errorf("solera: compact read %x: %w", key[:4], err)
+		}
+		recs = append(recs, segment.RewriteRecord{Key: key, Data: r.Data})
+	}
+	offs, err := m.seg.Rewrite(recs)
+	if err != nil {
+		return fmt.Errorf("solera: compact rewrite: %w", err)
+	}
+	for i, key := range keys {
+		m.meta[key].nvme = offs[i]
+	}
 	return nil
 }
 

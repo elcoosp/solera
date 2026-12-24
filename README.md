@@ -71,8 +71,9 @@ head -3 eval_results.csv
 - **Typed I/O errors**: `ErrNoSpace`, `ErrIO`, `ErrShortWrite`,
   `ErrDirectUnsupported` wrap the OS error so `errors.Is` works.
 - **Server hardening**: per-connection read/write deadlines, bounded connection
-  count, peer-credential authorization, graceful drain on shutdown, separate
-  loopback metrics listener.
+  count, opt-in per-connection rate limiting (`-conn-rate`, `-conn-burst`),
+  peer-credential authorization, graceful drain on shutdown, separate loopback
+  metrics listener.
 - **Deterministic tools**: trace generation, eval CSV, GC compaction and log
   replay are seed/log ordered — no map-iteration dependence.
 - **Chaos and soak**: 200-point crash matrix, 500-seed fault-injection suite,
@@ -153,11 +154,12 @@ Measured on Apple M4 (darwin arm64), in-memory device:
 ## Known limits (v0.1)
 
 - Single-tenant, single node; no replication.
-- The segment log is not compacted by the live mover (the collector is a
-  separate in-process compactor); long-running workloads that append without
-  rotation will hit `ErrFull`.
-- GC compaction is atomic in-process, not crash-atomic.
-- No per-client rate limiting.
+- When a Put finds the segment log full, the mover compacts it (live keys
+  rewritten in sorted order, stale records and tombstones dropped) and retries;
+  a single record larger than the whole segment still returns `ErrFull`.
+- Compaction is atomic under the mover lock but not crash-atomic: a crash in the
+  middle of a rewrite leaves a torn log that replay truncates to the new prefix.
+- Rate limiting is opt-in (`-conn-rate 0` by default = unlimited).
 - The arena is a Go-heap slab, not mmap.
 
 ## License

@@ -1,0 +1,31 @@
+Unable to find image 'golang:1.27' locally
+1.27: Pulling from library/golang
+9eeb2fc61187: Already exists
+6e2c2db76130: Already exists
+117cf2d9ddf0: Already exists
+56184114d365: Already exists
+aaea1a0a974c: Pulling fs layer
+b50d832b3ee3: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+4f4fb700ef54: Verifying Checksum
+4f4fb700ef54: Download complete
+b50d832b3ee3: Verifying Checksum
+b50d832b3ee3: Download complete
+aaea1a0a974c: Verifying Checksum
+aaea1a0a974c: Download complete
+aaea1a0a974c: Pull complete
+b50d832b3ee3: Pull complete
+4f4fb700ef54: Pull complete
+Digest: sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
+Status: Downloaded newer image for golang:1.27
+go version go1.27.5 linux/arm64
+go: downloading go.opentelemetry.io/otel/trace v1.34.0
+go: downloading go.uber.org/goleak v1.3.0
+go: downloading pgregory.net/rapid v1.3.0
+go: downloading golang.org/x/sys v0.51.0
+go: downloading go.opentelemetry.io/otel/metric v1.34.0
+go: downloading go.opentelemetry.io/otel v1.34.0
+ok  	github.com/elcoosp/solera/internal/device	0.049s
+ok  	github.com/elcoosp/solera/internal/segment	1.812s
+ok  	github.com/elcoosp/solera/cmd/solerad	0.208s
+ok  	github.com/elcoosp/solera/internal/mover	11.492s
