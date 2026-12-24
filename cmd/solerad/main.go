@@ -37,6 +37,8 @@ var (
 	metricsAddr = flag.String("metrics-addr", "127.0.0.1:2112", "metrics HTTP listen address")
 	blockProf   = flag.Int("block-profile-rate", 0, "block profiler rate (samples per nanosecond, 0=off)")
 	mutexProf   = flag.Int("mutex-profile-fraction", 0, "mutex profiler fraction (1/all mutexes, 0=off)")
+	connRate    = flag.Float64("conn-rate", 0, "per-connection request rate limit in requests/second (0 = unlimited)")
+	connBurst   = flag.Int("conn-burst", 1024, "per-connection burst size for the rate limiter")
 )
 
 // Server serves the binary protocol over UDS. It owns the connection set so a
@@ -48,6 +50,8 @@ type Server struct {
 	readTimeout  time.Duration
 	writeTimeout time.Duration
 	maxConns     int
+	connRate     float64
+	connBurst    int
 
 	wg    sync.WaitGroup
 	mu    sync.Mutex
@@ -97,6 +101,10 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
 	defer stop()
 
+	var limiter *tokenBucket
+	if s.connRate > 0 {
+		limiter = newTokenBucket(s.connRate, s.connBurst)
+	}
 	for {
 		if s.readTimeout > 0 {
 			_ = conn.SetReadDeadline(time.Now().Add(s.readTimeout))
@@ -104,6 +112,12 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		f, err := proto.Decode(conn)
 		if err != nil {
 			return
+		}
+		if limiter != nil && !limiter.allow(time.Now()) {
+			if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+				return
+			}
+			continue
 		}
 		switch f.Op {
 		case proto.OpPut:
@@ -236,6 +250,38 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	}
 }
 
+// tokenBucket is a per-connection rate limiter: burst tokens refilled at
+// rate per second, one token per request.
+type tokenBucket struct {
+	rate   float64
+	burst  float64
+	tokens float64
+	last   time.Time
+}
+
+func newTokenBucket(rate float64, burst int) *tokenBucket {
+	if burst < 1 {
+		burst = 1
+	}
+	return &tokenBucket{rate: rate, burst: float64(burst), tokens: float64(burst)}
+}
+
+func (b *tokenBucket) allow(now time.Time) bool {
+	if b.last.IsZero() {
+		b.last = now
+	}
+	b.tokens += now.Sub(b.last).Seconds() * b.rate
+	b.last = now
+	if b.tokens > b.burst {
+		b.tokens = b.burst
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
 func (s *Server) send(conn net.Conn, f proto.Frame) error {
 	if s.writeTimeout > 0 {
 		_ = conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
@@ -285,6 +331,8 @@ func run(ctx context.Context) error {
 	p := pool.New(uint32(*blockSize), int(*numBlocks), 8)
 	m := mover.New(p, seg)
 	srv := NewServer(m)
+	srv.connRate = *connRate
+	srv.connBurst = *connBurst
 
 	mc := metrics.New(p, seg.Size)
 	var httpSrv *http.Server

@@ -30,15 +30,18 @@ Findings ledger: `docs/AUDIT.md`.
 All P0 red gates are green. `go test -race ./...` passes; `make check` runs
 gofmt/vet/staticcheck/golangci-lint/tests/gates/govulncheck.
 
-## Not verified (recorded honestly)
+## Gap closure (SO-P6-03)
 
-- 24 h soak: the harness is `cmd/soak -duration=24h`; a 30 s run is recorded
-  (`bench/raw/soak.txt`), no 24 h row exists.
-- 10-minute fuzz windows: nightly CI runs them; local runs of 10 s each are
-  recorded in SO-P1-04.
-- Linux O_DIRECT path: compiled and unit-covered only structurally on this
-  macOS host (no Linux device available).
-- Graphviz flamegraph SVG: `dot` is not installed here; `pprof -top` output is
-  committed instead (`bench/raw/profile-get.txt`).
-- Linux peer-credential path (`SO_PEERCRED`): compile-checked, not executed on
-  this host; darwin `LOCAL_PEERCRED` is tested.
+| Gap | Resolution |
+|---|---|
+| mover log compaction | automatic on `ErrFull` (`Segment.Rewrite`, `TestLogCompactionOnFull`) |
+| per-client rate limiting | opt-in token bucket (`-conn-rate`, `-conn-burst`, `TestPerConnectionRateLimit`) |
+| Linux O_DIRECT / SO_PEERCRED | ran tests in `golang:1.27` linux/arm64 Docker: device, segment, solerad, mover all pass (`bench/raw/linux-docker.txt`) |
+| 10-minute fuzz windows | proto 24.85M, segment 1.33M, index 8.99M, pool 17.5k, arena 5.44M execs — all PASS (`bench/raw/fuzz-10m.txt`) |
+| soak | 10-minute run: 44.1M ops, 0 bad reads, FDs stable (`bench/raw/soak-10m.txt`) |
+| flamegraph SVG | `bench/flamegraph-get.svg` (Graphviz installed) |
+
+## Still not executed
+
+- 24 h soak duration: the 10-minute equivalent ran; the 24 h wall-clock run is
+  the only roadmap item not executed end to end (`go run ./cmd/soak -duration=24h`).

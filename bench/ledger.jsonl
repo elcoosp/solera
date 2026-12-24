@@ -32,3 +32,7 @@
 {"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"bad_reads","value":0}
 {"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"fds_final","value":5}
 {"commit":"dfe2267","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"goroutines_final","value":1}
+{"commit":"5eaf221","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"ops","value":44100398}
+{"commit":"5eaf221","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"bad_reads","value":0}
+{"commit":"5eaf221","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"fds_final","value":5}
+{"commit":"5eaf221","go":"go1.27.5","hardware":"Darwin 25.6.0 arm64","cmd":"go run ./cmd/soak","raw_path":"bench/raw/soak.txt","benchmark":"Soak","metric":"goroutines_final","value":1}

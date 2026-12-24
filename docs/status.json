@@ -277,5 +277,22 @@
       "bench/demo.sh",
       "docs/CLAIMS.md"
     ]
+  },
+  {
+    "id": "SO-P6-03",
+    "status": "done",
+    "gate": "G6",
+    "deps": [
+      "SO-P6-02"
+    ],
+    "evidence": [
+      "internal/mover/compact_test.go",
+      "cmd/solerad/serve_test.go",
+      "bench/flamegraph-get.svg",
+      "bench/raw/linux-docker.txt",
+      "bench/raw/fuzz-10m.txt",
+      "bench/raw/soak-10m.txt",
+      "docs/STATUS.md"
+    ]
   }
 ]

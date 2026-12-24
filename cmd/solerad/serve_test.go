@@ -13,6 +13,7 @@ import (
 	"github.com/elcoosp/solera/internal/device"
 	"github.com/elcoosp/solera/internal/mover"
 	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/proto"
 	"github.com/elcoosp/solera/internal/segment"
 )
 
@@ -153,5 +154,48 @@ func TestPeerAuthorizationAcceptsSelf(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 	if err := authorizePeer(conn); err != nil {
 		t.Fatalf("same-UID peer rejected: %v", err)
+	}
+}
+
+// TestPerConnectionRateLimit: a connection exceeding its token bucket receives
+// OpErr responses instead of being served.
+func TestPerConnectionRateLimit(t *testing.T) {
+	_, _, cancel, sock, err := testServer(t, func(srv *Server) {
+		srv.connRate = 1
+		srv.connBurst = 2
+	})
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	defer cancel()
+
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	ok, denied := 0, 0
+	for seq := uint32(10); seq <= 14; seq++ {
+		f := proto.Frame{Op: proto.OpGet, Seq: seq, Key: [32]byte{1}}
+		if err := f.Encode(conn); err != nil {
+			t.Fatalf("encode: %v", err)
+		}
+		r, err := proto.Decode(conn)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		switch r.Op {
+		case proto.OpErr:
+			denied++
+		case proto.OpNotFound:
+			ok++
+		case proto.OpOK, proto.OpData, proto.OpPut, proto.OpGet, proto.OpDel, proto.OpRel:
+			t.Fatalf("unexpected response op %v", r.Op)
+		}
+	}
+	if denied == 0 {
+		t.Fatalf("expected rate limiter to deny some requests (ok=%d denied=%d)", ok, denied)
 	}
 }
