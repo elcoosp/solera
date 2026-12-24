@@ -81,7 +81,7 @@ flowchart LR
     Policy[Heat-bucket policy] -.->|victim| Mover
 ```
 
-The mover coordinates demotion (DRAM → NVMe) and promotion (NVMe → DRAM) between an off-heap slab arena (`internal/arena`) and an append-only CRC-checked segment log (`internal/segment`). A sharded pointer-free index (`internal/index`) maps keys to arena offsets (~48 bytes per entry). Heat buckets (`internal/policy`) pick demotion victims; an offline simulator (`internal/eval`) compares Belady's optimal, LRU, and heat across capacities.
+The mover coordinates demotion (DRAM → NVMe) and promotion (NVMe → DRAM) between a slab arena (`internal/arena`) and an append-only CRC-checked segment log (`internal/segment`). A sharded pointer-free index (`internal/index`) maps keys to arena offsets (~48 bytes per entry). Heat buckets (`internal/policy`) pick demotion victims; an offline simulator (`internal/eval`) compares Belady's optimal, LRU, and heat across capacities.
 
 ## Usage
 

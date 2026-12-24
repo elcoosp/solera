@@ -1,5 +1,5 @@
 // Package pool implements the DRAM-resident cache pool: Put/Get/Release/
-// Delete over fixed-size slab blocks backed by an off-heap arena and a
+// Delete over fixed-size slab blocks backed by a slab arena and a
 // pointer-free sharded index.
 //
 // A Get pins the block in DRAM until Release; a pinned block is never moved or
