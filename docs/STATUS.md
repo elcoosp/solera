@@ -9,44 +9,36 @@ Findings ledger: `docs/AUDIT.md`.
 | Gate | Scope | State |
 |---|---|---|
 | G0 | P0 verification & truth (SO-P0-01..03) | **done** |
-| G1 | P1 core invariants I1/I4/I5 | pending |
-| G2 | P2 device & IO truth | pending |
-| G3 | P3 server & client | pending |
-| G4 | P4 performance evidence (I3 proven) | pending |
-| G5 | P5 chaos, soak, security | pending |
-| G6 | P6 release | pending |
+| G1 | P1 core invariants I1/I4/I5 (SO-P1-01..04) | **done** |
+| G2 | P2 device & IO truth (SO-P2-01..03) | **done** |
+| G3 | P3 server & client (SO-P3-01..02) | **done** |
+| G4 | P4 performance evidence (SO-P4-01..03) | **done** |
+| G5 | P5 chaos, soak, security (SO-P5-01..03) | **done** |
+| G6 | P6 release (SO-P6-01..02) | **done** |
 
-## P0 result (2026-12-24, commit `c6a9554` audited)
+## Invariant gates
 
-- `docs/AUDIT.md` records a verdict, file:line and repro for every hypothesis
-  H01–H12. Confirmed: H01, H02, H03, H04, H07, H08, H09, H10, H11 (partial),
-  H12. Killed: H05 (no `unsafe`; the off-heap claim is false), H06 (proto
-  limits enforced, 4M fuzz execs clean).
-- CI/Makefile theatre replaced; tools pinned; module path is now
-  `github.com/elcoosp/solera`.
-- goleak `TestMain` verified per package (leak probe caught); `client` gained
-  its missing TestMain.
+| Invariant | Gate | State |
+|---|---|---|
+| I1 EXCLUSIVE | `TestExclusiveInvariant`, `TestExclusiveModel`, `TestDoublePinRelease` | GREEN |
+| I2 NO-LOSS | `TestAckedPutIsFsynced`, `TestAckedPutSurvivesRestart`, `TestCrashMatrix` | GREEN |
+| I3 ZERO-ALLOC | `TestZeroAllocGet`, `TestGetZeroAllocs` | GREEN |
+| I4 GC-SAFE | `TestGCOutputDeterministic`, `TestGCInterleavedWithReadsAndAppends` | GREEN |
+| I5 ORDER | `TestRebuildDeterministic`, `TestGCOutputDeterministic`, `TestEvalReproducible` | GREEN |
+| I6 ISOLATION | documented single-tenant (`docs/SECURITY.md`) | DOC |
 
-## Executable invariant gates (current state)
+All P0 red gates are green. `go test -race ./...` passes; `make check` runs
+gofmt/vet/staticcheck/golangci-lint/tests/gates/govulncheck.
 
-CI is **red by design** until the corresponding rows land; each red test is the
-acceptance test for its fix row.
+## Not verified (recorded honestly)
 
-| Invariant | Gate | State | Fix row |
-|---|---|---|---|
-| I1 EXCLUSIVE | `TestExclusiveInvariant`, `TestDoublePinRelease` | RED | SO-P1-01 |
-| I2 NO-LOSS | `TestAckedPutIsFsynced`, `TestAckedPutSurvivesRestart` | RED | SO-P1-02 |
-| I3 ZERO-ALLOC | `TestZeroAllocGet` (mover) RED, `TestGetZeroAllocs` (pool) GREEN | RED | SO-P4-01 |
-| I4 GC-SAFE | `TestGCOutputDeterministic` | RED | SO-P1-03 |
-| I5 ORDER | `TestGCOutputDeterministic`, `TestEvalReproducible` | RED | SO-P1-04 |
-| I6 ISOLATION | none — single-tenant by construction | doc | SO-P5-03 |
-
-Green gates added in P0: `TestDecodeRejectsOversizedFrame`,
-`TestDecodePartialFrameIsError`, `TestDecodeRejectsBadMagic`,
-`TestDirectAlignPerOS`.
-
-## Next
-
-SO-P1-01: mover state machine concurrency (human-owned per AGENTS.md — propose
-the transition design for review before writing it). The failing gate is
-`go test -race -run TestExclusiveInvariant ./internal/mover/`.
+- 24 h soak: the harness is `cmd/soak -duration=24h`; a 30 s run is recorded
+  (`bench/raw/soak.txt`), no 24 h row exists.
+- 10-minute fuzz windows: nightly CI runs them; local runs of 10 s each are
+  recorded in SO-P1-04.
+- Linux O_DIRECT path: compiled and unit-covered only structurally on this
+  macOS host (no Linux device available).
+- Graphviz flamegraph SVG: `dot` is not installed here; `pprof -top` output is
+  committed instead (`bench/raw/profile-get.txt`).
+- Linux peer-credential path (`SO_PEERCRED`): compile-checked, not executed on
+  this host; darwin `LOCAL_PEERCRED` is tested.

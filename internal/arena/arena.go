@@ -1,9 +1,19 @@
-// Package arena implements an off-heap slab allocator.
+// Package arena implements a slab allocator over a single backing slice.
 //
 // Memory is carved into fixed-size blocks of a single size class, distributed
 // across independent shards. Each shard owns a contiguous region and a free
 // list, so allocation never overlaps a live block. Generations on handles make
 // stale/double-free handles detectable.
+//
+// Invariant (verified by TestArenaNoOverlap and FuzzArena):
+//   - every live handle's byte range is disjoint from every other live handle's;
+//   - an allocated block is zeroed before it is handed out, so no stale bytes
+//     from a previous allocation are ever visible;
+//   - a handle is valid for exactly one Alloc/Free cycle; Free increments the
+//     block generation so a stale handle is rejected.
+//
+// The backing store is a plain Go slice (v0.1 does not mmap). No unsafe code
+// is used: Slice performs explicit bounds checks and Free validates offsets.
 package arena
 
 import (
@@ -45,12 +55,11 @@ type Arena struct {
 	shards     []shard
 	roundRobin uint32
 	blockSize  uint32
-	data       []byte // backing slab (off-heap in production)
+	data       []byte // backing slab (single Go allocation, no pointers)
 }
 
 // NewArena builds an arena holding numBlocks blocks of blockSize bytes,
-// spread across shards shards. The backing store is a single off-heap
-// allocation.
+// spread across shards shards. The backing store is a single allocation.
 func NewArena(blockSize uint32, numBlocks, shards int) *Arena {
 	if shards <= 0 {
 		shards = 1

@@ -6,7 +6,10 @@
 package segment
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"sort"
 	"sync"
 
 	"github.com/elcoosp/solera/internal/device"
@@ -127,24 +130,38 @@ func (c *Collector) Stats() Stats {
 	}
 }
 
-// GC copies every live record into fresh compact segments and drops the stale
-// ones. It returns the write amplification (bytes written / live bytes).
+// GC copies every live record into fresh compact segments, in deterministic
+// key order, and drops the stale ones. It returns the write amplification
+// (bytes written / live bytes). Old segment devices are closed after the swap;
+// their close errors are reported only after the swap has succeeded.
+//
+// The collector's mutex is held across the whole compaction, so no reader can
+// observe a partially swapped segment list and GC never removes a block that
+// is still in c.live (I4).
 func (c *Collector) GC() (float64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out []*Segment
+	base := len(c.segs)
 	cur, err := c.appendSegment()
 	if err != nil {
 		return 0, err
 	}
-	out = append(out, cur)
+	out := []*Segment{cur}
 	outIdx := 0
 	newLive := make(map[[32]byte]ref, len(c.live))
 	var liveBytes, written int64
-	for key, r := range c.live {
+
+	keys := make([][32]byte, 0, len(c.live))
+	for key := range c.live {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return bytes.Compare(keys[i][:], keys[j][:]) < 0 })
+
+	for _, key := range keys {
+		r := c.live[key]
 		_, data, err := c.segs[r.seg].Read(r.off, &key)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("solera: gc read %x: %w", key[:4], err)
 		}
 		off, err := cur.Append(key, data)
 		if errors.Is(err, ErrFull) {
@@ -166,14 +183,35 @@ func (c *Collector) GC() (float64, error) {
 		liveBytes += int64(len(data))
 		written += int64(headerSize) + int64(len(data))
 	}
+	old := c.segs[:base]
 	c.segs = out
 	c.live = newLive
+	var closeErr error
+	for _, s := range old {
+		if err := s.Close(); err != nil && closeErr == nil {
+			closeErr = fmt.Errorf("solera: gc close old segment: %w", err)
+		}
+	}
 	if liveBytes == 0 {
 		c.wa = 0
-		return 0, nil
+		return 0, closeErr
 	}
 	c.wa = float64(written) / float64(liveBytes)
-	return c.wa, nil
+	return c.wa, closeErr
+}
+
+// Close closes every segment device held by the collector.
+func (c *Collector) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var firstErr error
+	for _, s := range c.segs {
+		if err := s.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	c.segs = nil
+	return firstErr
 }
 
 // TotalSize returns the total bytes occupied across all segments.

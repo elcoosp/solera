@@ -1,0 +1,2 @@
+soak samples=6 ops=24690467 gets=18520715 getsOK=3798990 badReads=0
+goroutines 5->1 heap 134524944B->136592608B fds 5->5

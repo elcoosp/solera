@@ -2,6 +2,7 @@ package mover
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/elcoosp/solera/internal/device"
@@ -17,7 +18,10 @@ type syncCounter struct {
 
 func (s *syncCounter) Sync() error {
 	s.syncs++
-	return s.Device.Sync()
+	if err := s.Device.Sync(); err != nil {
+		return fmt.Errorf("sync counter: %w", err)
+	}
+	return nil
 }
 
 // TestAckedPutIsFsynced (I2) must hold: an acknowledged Put is durable before

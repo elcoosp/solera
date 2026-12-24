@@ -216,11 +216,11 @@ func TestTornRecordDetected(t *testing.T) {
 	// Corrupt the payload in the device to simulate a torn write.
 	length := len(data)
 	corrupt := make([]byte, length)
-	if _, err := dev.ReadAt(corrupt, off+40); err != nil {
+	if _, err := dev.ReadAt(corrupt, off+segment.HeaderSize); err != nil {
 		t.Fatalf("read payload: %v", err)
 	}
 	corrupt[0] ^= 0xFF
-	if _, err := dev.WriteAt(corrupt, off+40); err != nil {
+	if _, err := dev.WriteAt(corrupt, off+segment.HeaderSize); err != nil {
 		t.Fatalf("write corrupt: %v", err)
 	}
 

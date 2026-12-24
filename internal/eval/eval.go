@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/elcoosp/solera/internal/trace"
 )
@@ -18,9 +19,14 @@ type Result struct {
 
 // RunWorkloads runs all policies over all workloads at all capacities.
 func RunWorkloads(workloads map[string][]trace.Event, capacities []int) []Result {
-	var out []Result
-	for wl, events := range workloads {
-		for _, s := range RunAll(events, capacities) {
+	names := make([]string, 0, len(workloads))
+	for wl := range workloads {
+		names = append(names, wl)
+	}
+	sort.Strings(names)
+	out := make([]Result, 0, len(names)*len(capacities)*3)
+	for _, wl := range names {
+		for _, s := range RunAll(workloads[wl], capacities) {
 			out = append(out, Result{Workload: wl, Stats: s})
 		}
 	}

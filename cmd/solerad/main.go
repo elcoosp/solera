@@ -1,6 +1,6 @@
 // Command solerad is the Solera storage engine server: a Unix domain socket
 // service exposing Put/Get/Release/Delete via a binary protocol, with an HTTP
-// metrics endpoint at /metrics and /debug/pprof.
+// metrics endpoint at /metrics and /debug/pprof on a separate listener.
 package main
 
 import (
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -40,13 +39,50 @@ var (
 	mutexProf   = flag.Int("mutex-profile-fraction", 0, "mutex profiler fraction (1/all mutexes, 0=off)")
 )
 
+// Server serves the binary protocol over UDS. It owns the connection set so a
+// shutdown can close every connection and drain the handlers.
 type Server struct {
-	mu    sync.Mutex
 	mover *mover.Mover
+
+	authorize    func(net.Conn) error
+	readTimeout  time.Duration
+	writeTimeout time.Duration
+	maxConns     int
+
+	wg    sync.WaitGroup
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
 }
 
+// NewServer builds a server with peer-credential authorization (same UID),
+// per-connection read/write deadlines, and a bounded connection count.
 func NewServer(m *mover.Mover) *Server {
-	return &Server{mover: m}
+	return &Server{
+		mover:        m,
+		authorize:    authorizePeer,
+		readTimeout:  30 * time.Second,
+		writeTimeout: 5 * time.Second,
+		maxConns:     1024,
+		conns:        make(map[net.Conn]struct{}),
+	}
+}
+
+func (s *Server) track(conn net.Conn, add bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if add {
+		s.conns[conn] = struct{}{}
+	} else {
+		delete(s.conns, conn)
+	}
+}
+
+func (s *Server) closeAllConns() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		_ = c.Close()
+	}
 }
 
 func (s *Server) handle(ctx context.Context, conn net.Conn) {
@@ -57,8 +93,14 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			_ = s.mover.Release(h)
 		}
 	}()
+	// Unblock a pending read when the server context is cancelled.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
+	defer stop()
 
 	for {
+		if s.readTimeout > 0 {
+			_ = conn.SetReadDeadline(time.Now().Add(s.readTimeout))
+		}
 		f, err := proto.Decode(conn)
 		if err != nil {
 			return
@@ -66,9 +108,11 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		switch f.Op {
 		case proto.OpPut:
 			if err := s.mover.Put(ctx, f.Key, f.Data); err != nil {
-				_ = s.send(conn, proto.Frame{Op: proto.OpErr})
-			} else {
-				_ = s.send(conn, proto.Frame{Op: proto.OpOK})
+				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
+			} else if s.send(conn, proto.Frame{Op: proto.OpOK, Seq: f.Seq}) != nil {
+				return
 			}
 		case proto.OpGet:
 			h, err := s.mover.Get(ctx, f.Key)
@@ -77,70 +121,125 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				if errors.Is(err, mover.ErrNotFound) {
 					op = proto.OpNotFound
 				}
-				_ = s.send(conn, proto.Frame{Op: op})
+				if s.send(conn, proto.Frame{Op: op, Seq: f.Seq}) != nil {
+					return
+				}
 				continue
 			}
 			data, err := s.mover.Data(h)
 			if err != nil {
-				_ = s.send(conn, proto.Frame{Op: proto.OpErr})
+				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
 				continue
 			}
-			s.mu.Lock()
 			pins = append(pins, h)
-			s.mu.Unlock()
-			payload := append(proto.EncodeHandle(h), data...)
-			_ = s.send(conn, proto.Frame{Op: proto.OpData, Data: payload})
+			payload := make([]byte, 16+len(data))
+			copy(payload, proto.EncodeHandle(h))
+			copy(payload[16:], data)
+			if s.send(conn, proto.Frame{Op: proto.OpData, Seq: f.Seq, Data: payload}) != nil {
+				return
+			}
 		case proto.OpRel:
 			if len(f.Data) < 16 {
-				_ = s.send(conn, proto.Frame{Op: proto.OpErr})
+				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
 				continue
 			}
 			h, err := proto.DecodeHandle(f.Data[:16])
 			if err != nil {
-				_ = s.send(conn, proto.Frame{Op: proto.OpErr})
+				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
 				continue
 			}
 			if err := s.mover.Release(h); err != nil {
-				_ = s.send(conn, proto.Frame{Op: proto.OpErr})
+				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
 				continue
 			}
-			s.mu.Lock()
 			for i, ph := range pins {
 				if ph == h {
 					pins = append(pins[:i], pins[i+1:]...)
 					break
 				}
 			}
-			s.mu.Unlock()
-			_ = s.send(conn, proto.Frame{Op: proto.OpOK})
+			if s.send(conn, proto.Frame{Op: proto.OpOK, Seq: f.Seq}) != nil {
+				return
+			}
 		case proto.OpDel:
 			if err := s.mover.Delete(ctx, f.Key); err != nil {
-				_ = s.send(conn, proto.Frame{Op: proto.OpErr})
-			} else {
-				_ = s.send(conn, proto.Frame{Op: proto.OpOK})
+				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
+			} else if s.send(conn, proto.Frame{Op: proto.OpOK, Seq: f.Seq}) != nil {
+				return
 			}
-		case proto.OpOK, proto.OpErr, proto.OpData, proto.OpNotFound:
-			_ = s.send(conn, proto.Frame{Op: proto.OpErr})
+		default:
+			if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+				return
+			}
 		}
 	}
 }
 
+// Serve accepts connections until ctx is cancelled, then closes the listener
+// and every connection, waits for handlers to finish, and returns nil.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = l.Close()
+			s.closeAllConns()
+		case <-done:
+		}
+	}()
+
+	sem := make(chan struct{}, s.maxConns)
 	for {
 		conn, err := l.Accept()
 		if err != nil {
-			select {
-			case <-ctx.Done():
+			if ctx.Err() != nil {
+				s.wg.Wait()
 				return nil
-			default:
-				return fmt.Errorf("solera: accept: %w", err)
+			}
+			return fmt.Errorf("solera: accept: %w", err)
+		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			// Bounded connection count: shed load by closing the new conn.
+			_ = conn.Close()
+			continue
+		}
+		if s.authorize != nil {
+			if err := s.authorize(conn); err != nil {
+				_ = conn.Close()
+				<-sem
+				continue
 			}
 		}
-		go s.handle(ctx, conn)
+		s.track(conn, true)
+		s.wg.Add(1)
+		go func() {
+			defer func() {
+				s.track(conn, false)
+				<-sem
+				s.wg.Done()
+			}()
+			s.handle(ctx, conn)
+		}()
 	}
 }
 
 func (s *Server) send(conn net.Conn, f proto.Frame) error {
+	if s.writeTimeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+	}
 	if err := f.Encode(conn); err != nil {
 		return fmt.Errorf("solera: encode frame: %w", err)
 	}
@@ -150,7 +249,6 @@ func (s *Server) send(conn net.Conn, f proto.Frame) error {
 func main() {
 	flag.Parse()
 
-	// Optional profilers exposed via /debug/pprof on the metrics HTTP server.
 	if *blockProf > 0 {
 		runtime.SetBlockProfileRate(*blockProf)
 	}
@@ -160,6 +258,15 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 
+	if err := run(ctx); err != nil {
+		slog.Error("solerad", "err", err)
+		stop()
+		os.Exit(1)
+	}
+	stop()
+}
+
+func run(ctx context.Context) error {
 	var dev device.Device
 	var err error
 	if *segPath != "" {
@@ -168,80 +275,60 @@ func main() {
 		dev = device.NewMemDevice(int(*segMax))
 	}
 	if err != nil {
-		slog.Error("open segment device", "err", err)
-		stop()
-		os.Exit(1)
+		return fmt.Errorf("open segment device: %w", err)
 	}
 	seg, err := segment.Open(dev, int64(*segMax))
 	if err != nil {
-		slog.Error("open segment", "err", err)
-		stop()
-		os.Exit(1)
+		_ = dev.Close()
+		return fmt.Errorf("open segment: %w", err)
 	}
 	p := pool.New(uint32(*blockSize), int(*numBlocks), 8)
 	m := mover.New(p, seg)
 	srv := NewServer(m)
 
-	// Metrics HTTP endpoint (/metrics, /debug/pprof).
 	mc := metrics.New(p, seg.Size)
-	go func() {
-		addr := *metricsAddr
-		if addr == "" {
-			return
-		}
-		ln, err := net.Listen("tcp", addr)
+	var httpSrv *http.Server
+	if *metricsAddr != "" {
+		ln, err := net.Listen("tcp", *metricsAddr)
 		if err != nil {
-			slog.Error("metrics listen", "addr", addr, "err", err)
-			return
+			return fmt.Errorf("metrics listen %s: %w", *metricsAddr, err)
 		}
-		srv := &http.Server{
+		httpSrv = &http.Server{
 			Handler:           metrics.Handler(mc),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
-		_ = srv.Serve(ln)
-	}()
+		go func() {
+			if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("metrics serve", "err", err)
+			}
+		}()
+	}
 
-	// Create a private socket directory to prevent symlink attacks on /tmp.
-	socketDir := filepath.Dir(*socket)
-	if err := os.MkdirAll(socketDir, 0o700); err != nil {
-		slog.Error("create socket dir", "err", err)
-		stop()
-		os.Exit(1)
+	// Remove a stale socket left by a previous process before binding.
+	if err := os.MkdirAll(filepath.Dir(*socket), 0o700); err != nil {
+		return fmt.Errorf("socket dir: %w", err)
 	}
 	if err := os.Remove(*socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Error("remove socket", "err", err)
-		stop()
-		os.Exit(1)
-	}
-	// Reject if a symlink reappeared at the socket path (TOCTOU guard).
-	if fi, err := os.Lstat(*socket); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			slog.Error("socket path is a symlink", "path", *socket)
-			stop()
-			os.Exit(1)
-		}
+		return fmt.Errorf("remove stale socket: %w", err)
 	}
 	l, err := net.Listen("unix", *socket)
 	if err != nil {
-		slog.Error("listen", "err", err)
-		stop()
-		os.Exit(1)
+		return fmt.Errorf("listen: %w", err)
 	}
-	// Restrict socket file permissions.
 	if err := os.Chmod(*socket, 0o600); err != nil {
-		slog.Error("chmod socket", "err", err)
 		_ = l.Close()
-		stop()
-		os.Exit(1)
+		return fmt.Errorf("chmod socket: %w", err)
 	}
-	if err = srv.Serve(ctx, l); err != nil {
-		slog.Error("serve", "err", err)
-		_ = l.Close()
-		_ = os.Remove(*socket)
-		stop()
-		log.Fatal(err)
+	defer func() { _ = os.Remove(*socket) }()
+
+	serveErr := srv.Serve(ctx, l)
+	if httpSrv != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = httpSrv.Shutdown(shutdownCtx)
+		cancel()
 	}
-	_ = l.Close()
-	_ = os.Remove(*socket)
-	stop()
+	if err := seg.Close(); err != nil {
+		slog.Error("segment close", "err", err)
+	}
+	return serveErr
 }

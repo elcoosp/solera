@@ -44,155 +44,238 @@
   },
   {
     "id": "SO-P1-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P0-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/mover/mover.go",
+      "internal/mover/exclusive_invariant_test.go",
+      "internal/mover/exclusive_model_test.go",
+      "internal/mover/zero_alloc_test.go"
+    ]
   },
   {
     "id": "SO-P1-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P1-01"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/segment/segment.go",
+      "internal/mover/mover.go",
+      "internal/mover/crash_test.go",
+      "internal/mover/durability_test.go"
+    ]
   },
   {
     "id": "SO-P1-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P1-02"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/segment/segment_gc.go",
+      "internal/segment/gc_determinism_test.go",
+      "internal/segment/gc_concurrency_test.go"
+    ]
   },
   {
     "id": "SO-P1-04",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P1-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/mover/rebuild_test.go",
+      "internal/index/index_fuzz_test.go",
+      "internal/segment/segment_fuzz_test.go",
+      ".github/workflows/ci.yml"
+    ]
   },
   {
     "id": "SO-P2-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G2",
     "deps": [
       "SO-P1-04"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/device/device.go",
+      "internal/device/device_direct_linux.go",
+      "internal/device/device_direct_darwin.go",
+      "internal/device/device_direct_stub.go",
+      "internal/device/direct_alignment_test.go"
+    ]
   },
   {
     "id": "SO-P2-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G2",
     "deps": [
       "SO-P2-01"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/device/device.go",
+      "internal/chaos/chaos.go",
+      "internal/chaos/ioerror_test.go"
+    ]
   },
   {
     "id": "SO-P2-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G2",
     "deps": [
       "SO-P2-02"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/arena/arena.go",
+      "internal/arena/arena_fuzz_test.go",
+      "README.md",
+      "docs/architecture.md"
+    ]
   },
   {
     "id": "SO-P3-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G3",
     "deps": [
       "SO-P2-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/proto/proto.go",
+      "internal/proto/limits_test.go",
+      "client/conn.go",
+      "client/conn_test.go",
+      "client/concurrent_test.go"
+    ]
   },
   {
     "id": "SO-P3-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G3",
     "deps": [
       "SO-P3-01"
     ],
-    "evidence": []
+    "evidence": [
+      "cmd/solerad/main.go",
+      "cmd/solerad/peercred_darwin.go",
+      "cmd/solerad/peercred_linux.go",
+      "cmd/solerad/peercred_other.go",
+      "cmd/solerad/serve_test.go"
+    ]
   },
   {
     "id": "SO-P4-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G4",
     "deps": [
       "SO-P3-02"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/mover/zero_alloc_test.go",
+      "internal/pool/pool_test.go",
+      "bench/ledger.jsonl"
+    ]
   },
   {
     "id": "SO-P4-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G4",
     "deps": [
       "SO-P4-01"
     ],
-    "evidence": []
+    "evidence": [
+      "bench/ledger.sh",
+      "bench/ledger.jsonl",
+      "bench/raw/bench-e6e71b4.txt",
+      "bench/raw/profile-get.txt",
+      "docs/CLAIMS.md",
+      "cmd/claims/main.go"
+    ]
   },
   {
     "id": "SO-P4-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G4",
     "deps": [
       "SO-P4-02"
     ],
-    "evidence": []
+    "evidence": [
+      "cmd/loadgen/main.go",
+      "bench/raw/loadgen.txt",
+      "bench/ledger.jsonl"
+    ]
   },
   {
     "id": "SO-P5-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G5",
     "deps": [
       "SO-P4-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/chaos/chaos_extended_test.go",
+      "internal/chaos/ioerror_test.go",
+      "internal/mover/crash_test.go"
+    ]
   },
   {
     "id": "SO-P5-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G5",
     "deps": [
       "SO-P5-01"
     ],
-    "evidence": []
+    "evidence": [
+      "cmd/soak/main.go",
+      "bench/raw/soak.txt",
+      "bench/ledger.jsonl"
+    ]
   },
   {
     "id": "SO-P5-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G5",
     "deps": [
       "SO-P5-02"
     ],
-    "evidence": []
+    "evidence": [
+      "docs/SECURITY.md"
+    ]
   },
   {
     "id": "SO-P6-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G6",
     "deps": [
       "SO-P5-03"
     ],
-    "evidence": []
+    "evidence": [
+      "spec/format-v1.md",
+      "spec/vectors/segment-basic.bin",
+      "spec/vectors/segment-basic.json",
+      "spec/vectors/proto-frames.bin",
+      "spec/vectors/proto-frames.json",
+      "spec/vectors/MANIFEST.sha256",
+      "cmd/vectors/main.go"
+    ]
   },
   {
     "id": "SO-P6-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G6",
     "deps": [
       "SO-P6-01"
     ],
-    "evidence": []
+    "evidence": [
+      "README.md",
+      "bench/demo.sh",
+      "docs/CLAIMS.md"
+    ]
   }
 ]

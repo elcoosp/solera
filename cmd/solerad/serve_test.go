@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/mover"
+	"github.com/elcoosp/solera/internal/pool"
+	"github.com/elcoosp/solera/internal/segment"
+)
+
+func testServer(t *testing.T, configure func(*Server)) (*Server, *mover.Mover, context.CancelFunc, string, error) {
+	t.Helper()
+	dev := device.NewMemDevice(1 << 20)
+	seg, err := segment.Open(dev, 1<<20)
+	if err != nil {
+		t.Fatalf("open segment: %v", err)
+	}
+	m := mover.New(pool.New(4096, 32, 4), seg)
+	srv := NewServer(m)
+	if configure != nil {
+		configure(srv)
+	}
+
+	sock := fmt.Sprintf("/tmp/solera-serve-%d.sock", os.Getpid())
+	_ = os.Remove(sock)
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = l.Close()
+		_ = os.Remove(sock)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, l) }()
+	return srv, m, cancel, sock, <-pollReady(done)
+}
+
+// pollReady gives the accept loop a moment to start; Serve errors surface here.
+func pollReady(done chan error) chan error {
+	out := make(chan error, 1)
+	go func() {
+		select {
+		case err := <-done:
+			out <- err
+		case <-time.After(20 * time.Millisecond):
+			out <- nil
+		}
+	}()
+	return out
+}
+
+// TestServeGracefulShutdown: cancelling the context closes the listener and
+// active connections, and Serve returns nil once handlers drain.
+func TestServeGracefulShutdown(t *testing.T) {
+	srv, _, cancel, sock, err := testServer(t, nil)
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	_ = srv
+
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	start := time.Now()
+	cancel()
+	defer cancel()
+	// The idle connection must be closed by the shutdown.
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1)
+	if _, rerr := conn.Read(buf); rerr == nil {
+		t.Fatal("expected connection to be closed on shutdown")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("shutdown took too long")
+	}
+}
+
+// TestReadTimeoutClosesIdleClient: a client that connects and never sends is
+// disconnected after the read timeout (slow-client guard).
+func TestReadTimeoutClosesIdleClient(t *testing.T) {
+	_, _, cancel, sock, err := testServer(t, func(srv *Server) {
+		srv.readTimeout = 30 * time.Millisecond
+	})
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	defer cancel()
+
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1)
+	start := time.Now()
+	if _, rerr := conn.Read(buf); rerr == nil {
+		t.Fatal("expected idle client to be closed")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("idle client closed too late: %v", time.Since(start))
+	}
+}
+
+// TestUnauthorizedPeerRejected: a connection that fails authorization is
+// closed before any frame is processed.
+func TestUnauthorizedPeerRejected(t *testing.T) {
+	_, _, cancel, sock, err := testServer(t, func(srv *Server) {
+		srv.authorize = func(net.Conn) error { return errors.New("denied") }
+	})
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	defer cancel()
+
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1)
+	if _, rerr := conn.Read(buf); !errors.Is(rerr, io.EOF) && rerr == nil {
+		t.Fatalf("expected rejected connection to be closed, got %v", rerr)
+	}
+}
+
+// TestPeerAuthorizationAcceptsSelf verifies the default peer-credential check
+// accepts a same-UID client on this platform.
+func TestPeerAuthorizationAcceptsSelf(t *testing.T) {
+	_, _, cancel, sock, err := testServer(t, nil)
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	defer cancel()
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := authorizePeer(conn); err != nil {
+		t.Fatalf("same-UID peer rejected: %v", err)
+	}
+}

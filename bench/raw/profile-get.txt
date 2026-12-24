@@ -1,0 +1,19 @@
+File: pool.test
+Type: cpu
+Time: 2026-12-24 19:59:41 CET
+Duration: 3.46s, Total samples = 510ms (14.75%)
+Showing nodes accounting for 510ms, 100% of 510ms total
+Showing top 12 nodes out of 46
+      flat  flat%   sum%        cum   cum%
+     240ms 47.06% 47.06%      250ms 49.02%  github.com/elcoosp/solera/internal/index.fnv64 (inline)
+      70ms 13.73% 60.78%       70ms 13.73%  runtime.asyncPreempt
+      60ms 11.76% 72.55%      380ms 74.51%  github.com/elcoosp/solera/internal/index.(*Index).Get
+      40ms  7.84% 80.39%       50ms  9.80%  internal/sync.(*Mutex).Lock
+      30ms  5.88% 86.27%       50ms  9.80%  sync.(*Mutex).Unlock (inline)
+      20ms  3.92% 90.20%       20ms  3.92%  internal/sync.(*Mutex).Unlock (inline)
+      20ms  3.92% 94.12%       20ms  3.92%  runtime.pthread_cond_signal
+      10ms  1.96% 96.08%       10ms  1.96%  runtime.kevent
+      10ms  1.96% 98.04%       10ms  1.96%  runtime.memclrNoHeapPointers
+      10ms  1.96%   100%       10ms  1.96%  runtime.pthread_cond_wait
+         0     0%   100%      170ms 33.33%  github.com/elcoosp/solera/internal/index.(*shard).find
+         0     0%   100%       10ms  1.96%  github.com/elcoosp/solera/internal/index.New

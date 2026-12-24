@@ -14,7 +14,7 @@ GPU, attention kernels, durability (this is a cache), replication, object tier (
 ```
  client ── UDS: binary protocol + shared-memory arena ──▶ solerad
                                                          ├─ index (sharded, pointer-free)
- ops ── HTTP: /metrics, /debug/pprof ────────────────────├─ DRAM slab arenas (mmap, off-heap)
+ ops ── HTTP: /metrics, /debug/pprof ────────────────────├─ DRAM slab arena (Go slice, no pointers)
                                                          ├─ NVMe segment log
                                                          └─ mover (demote / promote)
 ```
