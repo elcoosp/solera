@@ -58,30 +58,44 @@
   },
   {
     "id": "SO-P1-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P1-01"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/segment/segment.go",
+      "internal/mover/mover.go",
+      "internal/mover/crash_test.go",
+      "internal/mover/durability_test.go"
+    ]
   },
   {
     "id": "SO-P1-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P1-02"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/segment/segment_gc.go",
+      "internal/segment/gc_determinism_test.go",
+      "internal/segment/gc_concurrency_test.go"
+    ]
   },
   {
     "id": "SO-P1-04",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P1-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/mover/rebuild_test.go",
+      "internal/index/index_fuzz_test.go",
+      "internal/segment/segment_fuzz_test.go",
+      ".github/workflows/ci.yml"
+    ]
   },
   {
     "id": "SO-P2-01",

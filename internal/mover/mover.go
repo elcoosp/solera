@@ -88,33 +88,47 @@ type blockMeta struct {
 // Mover coordinates demotion and promotion between the DRAM pool and the NVMe
 // segment log.
 //
-// Locking: m.mu guards meta, dramTo and stage. m.demoteMu serializes demotions
-// so the shared staging buffer is owned by at most one demotion at a time.
-// Policy methods are always called with m.mu held.
+// Locking: m.mu guards meta and dramTo. Policy methods are always called with
+// m.mu held. Segment appends happen under m.mu so the log order matches the
+// metadata order.
+//
+// Durability: every Put is write-ahead — the block is appended to the segment
+// log and fsynced before Put returns, and the log record is the authoritative
+// copy. DRAM residency is a cache of that record, so demotion only drops the
+// DRAM copy: it never re-reads or re-appends the block. On startup New replays
+// the log to rebuild metadata (every recovered key starts on NVMe).
 type Mover struct {
-	mu       sync.Mutex
-	demoteMu sync.Mutex
-	pool     *pool.Pool
-	seg      *segment.Segment
-	pol      *policy.Policy
-	meta     map[[32]byte]*blockMeta
-	dramTo   map[uint64][32]byte // arena offset -> key
-	stage    []byte              // staging buffer for demote copies
+	mu     sync.Mutex
+	pool   *pool.Pool
+	seg    *segment.Segment
+	pol    *policy.Policy
+	meta   map[[32]byte]*blockMeta
+	dramTo map[uint64][32]byte // arena offset -> key
 
 	stopOnce sync.Once
 	stop     chan struct{}
 }
 
-// New creates a Mover that coordinates demotion and promotion between the DRAM
-// pool and the NVMe segment log.
+// New creates a Mover and rebuilds its metadata by replaying the segment log.
+// Torn tails are truncated by Replay.
 func New(p *pool.Pool, seg *segment.Segment) *Mover {
-	return &Mover{
+	m := &Mover{
 		pool:   p,
 		seg:    seg,
 		meta:   make(map[[32]byte]*blockMeta),
 		dramTo: make(map[uint64][32]byte),
 		stop:   make(chan struct{}),
 	}
+	if seg != nil {
+		for _, rec := range seg.Replay() {
+			if rec.Flags == segment.FlagTombstone {
+				delete(m.meta, rec.Key)
+				continue
+			}
+			m.meta[rec.Key] = &blockMeta{tier: ResNVME, nvme: rec.Offset, gen: 1, key: rec.Key}
+		}
+	}
+	return m
 }
 
 // SetPolicy attaches a heat-bucket policy for victim selection.
@@ -248,10 +262,16 @@ func (m *Mover) Put(ctx context.Context, key [32]byte, data []byte) error {
 		return fmt.Errorf("solera: pool data: %w", err)
 	}
 	copy(d, data)
+	// Write-ahead: the record is fsynced before the Put is acknowledged.
+	off, err := m.seg.Append(key, data)
+	if err != nil {
+		_ = m.pool.FreeBlock(h)
+		return fmt.Errorf("solera: segment append: %w", err)
+	}
 	if m.pol != nil {
 		m.pol.Touch(key, trace.HintCold)
 	}
-	m.meta[key] = &blockMeta{tier: ResDRAM, dram: h, gen: 1, pins: 0, key: key}
+	m.meta[key] = &blockMeta{tier: ResDRAM, dram: h, nvme: off, gen: 1, pins: 0, key: key}
 	m.dramTo[h.Offset] = key
 	return nil
 }
@@ -298,6 +318,10 @@ func (m *Mover) Delete(ctx context.Context, key [32]byte) error {
 	if b.pins > 0 {
 		return ErrBusy
 	}
+	// Write-ahead tombstone so a deleted key is never resurrected by replay.
+	if _, err := m.seg.AppendTombstone(key); err != nil {
+		return fmt.Errorf("solera: segment tombstone: %w", err)
+	}
 	if b.tier == ResDRAM || b.tier == ResBoth {
 		_ = m.pool.FreeBlock(b.dram)
 		delete(m.dramTo, b.dram.Offset)
@@ -337,60 +361,30 @@ func (m *Mover) pickVictimLocked() *blockMeta {
 // using the attached policy to pick the victim. In inclusive mode the DRAM
 // copy is retained (tier becomes ResBoth).
 //
-// The block's bytes are copied into the mover's staging buffer while m.mu is
-// held, so the arena block can be freed or reallocated right after the copy
-// without racing against the segment write.
+// The block's authoritative copy already lives in the segment log (written
+// ahead by Put), so demotion only drops the DRAM copy under m.mu: it never
+// reads arena memory outside the lock and never appends a duplicate record.
 func (m *Mover) DemoteOne(ctx context.Context) error {
 	ctx, span, traced := startSpan(ctx, "mover.DemoteOne")
 	defer endSpan(span, traced)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("solera: context error: %w", err)
 	}
-	m.demoteMu.Lock()
-	defer m.demoteMu.Unlock()
-
-	m.mu.Lock()
-	victim := m.pickVictimLocked()
-	if victim == nil {
-		m.mu.Unlock()
-		return errors.New("solera: nothing to demote")
-	}
-	key := victim.key
-	h := victim.dram
-	inclusive := m.pol != nil && m.pol.IsInclusive()
-	data, err := m.pool.Data(h)
-	if err != nil {
-		m.mu.Unlock()
-		return fmt.Errorf("solera: pool data: %w", err)
-	}
-	if cap(m.stage) < len(data) {
-		m.stage = make([]byte, len(data))
-	}
-	stage := m.stage[:len(data)]
-	copy(stage, data)
-	m.mu.Unlock()
-
-	off, err := m.seg.Append(key, stage)
-	if err != nil {
-		return fmt.Errorf("solera: segment append: %w", err)
-	}
-
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b := m.meta[key]
-	if b == nil || b.tier != ResDRAM || b.pins != 0 || b.dram != h {
-		return nil
+	victim := m.pickVictimLocked()
+	if victim == nil {
+		return errors.New("solera: nothing to demote")
 	}
+	inclusive := m.pol != nil && m.pol.IsInclusive()
 	if inclusive {
-		b.tier = ResBoth
-		b.nvme = off
+		victim.tier = ResBoth
 	} else {
-		b.tier = ResNVME
-		b.nvme = off
-		_ = m.pool.FreeBlock(h)
-		delete(m.dramTo, h.Offset)
+		victim.tier = ResNVME
+		_ = m.pool.FreeBlock(victim.dram)
+		delete(m.dramTo, victim.dram.Offset)
 	}
-	b.gen++
+	victim.gen++
 	return nil
 }
 
