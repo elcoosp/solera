@@ -250,20 +250,32 @@
   },
   {
     "id": "SO-P6-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G6",
     "deps": [
       "SO-P5-03"
     ],
-    "evidence": []
+    "evidence": [
+      "spec/format-v1.md",
+      "spec/vectors/segment-basic.bin",
+      "spec/vectors/segment-basic.json",
+      "spec/vectors/proto-frames.bin",
+      "spec/vectors/proto-frames.json",
+      "spec/vectors/MANIFEST.sha256",
+      "cmd/vectors/main.go"
+    ]
   },
   {
     "id": "SO-P6-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G6",
     "deps": [
       "SO-P6-01"
     ],
-    "evidence": []
+    "evidence": [
+      "README.md",
+      "bench/demo.sh",
+      "docs/CLAIMS.md"
+    ]
   }
 ]
