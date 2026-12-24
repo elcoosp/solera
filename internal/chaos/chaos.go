@@ -5,7 +5,6 @@
 package chaos
 
 import (
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -41,7 +40,7 @@ func (d *ChaosDevice) WriteAt(b []byte, off int64) (int, error) {
 	}
 	if d.rng.Float64() < d.failW {
 		d.mu.Unlock()
-		return 0, errors.New("injected write failure")
+		return 0, fmt.Errorf("injected write failure: %w", device.ErrIO)
 	}
 	dev := d.Device
 	d.mu.Unlock()
@@ -65,7 +64,7 @@ func (d *ChaosDevice) ReadAt(b []byte, off int64) (int, error) {
 	}
 	if d.rng.Float64() < d.failR {
 		d.mu.Unlock()
-		return 0, errors.New("injected read failure")
+		return 0, fmt.Errorf("injected read failure: %w", device.ErrIO)
 	}
 	dev := d.Device
 	d.mu.Unlock()
