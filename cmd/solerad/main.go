@@ -257,13 +257,13 @@ func main() {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	if err := run(ctx); err != nil {
 		slog.Error("solerad", "err", err)
 		stop()
 		os.Exit(1)
 	}
+	stop()
 }
 
 func run(ctx context.Context) error {
@@ -323,7 +323,7 @@ func run(ctx context.Context) error {
 
 	serveErr := srv.Serve(ctx, l)
 	if httpSrv != nil {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = httpSrv.Shutdown(shutdownCtx)
 		cancel()
 	}

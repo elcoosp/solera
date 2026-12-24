@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math/rand/v2"
@@ -48,7 +49,7 @@ type sample struct {
 	badReads   uint64
 }
 
-func sampleNow(ops, gets, getsOK, bad atomic.Uint64) sample {
+func sampleNow(ops, gets, getsOK, bad *atomic.Uint64) sample {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	return sample{
@@ -137,17 +138,17 @@ func soak(duration time.Duration, workers int, ledger string) error {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
-			series = append(series, sampleNow(ops, gets, getsOK, bad))
+			series = append(series, sampleNow(&ops, &gets, &getsOK, &bad))
 			return finish(series, ledger)
 		case <-tick.C:
-			series = append(series, sampleNow(ops, gets, getsOK, bad))
+			series = append(series, sampleNow(&ops, &gets, &getsOK, &bad))
 		}
 	}
 }
 
 func finish(series []sample, ledger string) error {
 	if len(series) < 2 {
-		return fmt.Errorf("soak too short to sample")
+		return errors.New("soak too short to sample")
 	}
 	first, last := series[0], series[len(series)-1]
 	fmt.Printf("soak samples=%d ops=%d gets=%d getsOK=%d badReads=%d\n",

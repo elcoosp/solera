@@ -93,7 +93,10 @@ func loadLedger(path string) ([]ledgerRow, error) {
 		}
 		out = append(out, r)
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("scan %s: %w", path, err)
+	}
+	return out, nil
 }
 
 func latest(rows []ledgerRow, benchmark, metric string) (float64, bool) {
@@ -142,7 +145,10 @@ func loadClaims(path string) ([]claim, error) {
 		}
 		out = append(out, c)
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("scan %s: %w", path, err)
+	}
+	return out, nil
 }
 
 func mustParse(s string) float64 {

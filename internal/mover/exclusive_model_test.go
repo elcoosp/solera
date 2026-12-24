@@ -146,6 +146,8 @@ func verifyExclusive(t fataler, m *Mover, p *pool.Pool, model map[[32]byte][]byt
 			if len(got) < len(want) || !bytes.Equal(got[:len(want)], want) || !isZero(got[len(want):]) {
 				t.Fatalf("NVMe tier bytes differ from model")
 			}
+		case ResFree:
+			t.Fatalf("live key has no tier")
 		}
 	}
 }

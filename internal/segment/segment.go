@@ -223,10 +223,7 @@ func (s *Segment) Replay() []Record {
 	defer s.mu.Unlock()
 	var records []Record
 	off := int64(0)
-	for {
-		if off+int64(headerSize) > s.max {
-			break
-		}
+	for off+int64(headerSize) <= s.max {
 		rec, err := s.readRecordLocked(off)
 		if err != nil {
 			if errors.Is(err, ErrTorn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {

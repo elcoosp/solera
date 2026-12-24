@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -166,14 +167,14 @@ func runVerify(dir string) error {
 		return fmt.Errorf("read segment vector: %w", err)
 	}
 	if !bytes.Equal(gotSeg, segRaw) {
-		return fmt.Errorf("segment-basic.bin differs from generator output")
+		return errors.New("segment-basic.bin differs from generator output")
 	}
 	gotProto, err := os.ReadFile(filepath.Join(dir, "proto-frames.bin"))
 	if err != nil {
 		return fmt.Errorf("read proto vector: %w", err)
 	}
 	if !bytes.Equal(gotProto, protoRaw) {
-		return fmt.Errorf("proto-frames.bin differs from generator output")
+		return errors.New("proto-frames.bin differs from generator output")
 	}
 	manifest, err := os.ReadFile(filepath.Join(dir, "MANIFEST.sha256"))
 	if err != nil {
@@ -181,7 +182,7 @@ func runVerify(dir string) error {
 	}
 	want := fmt.Sprintf("%s  segment-basic.bin\n%s  proto-frames.bin\n", sha256Hex(gotSeg), sha256Hex(gotProto))
 	if string(manifest) != want {
-		return fmt.Errorf("MANIFEST.sha256 mismatch")
+		return errors.New("MANIFEST.sha256 mismatch")
 	}
 
 	// Replay tool: decode the committed binaries through the real readers.

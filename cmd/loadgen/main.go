@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -114,11 +115,11 @@ func run(mode string, requests int, rate float64, blockSize uint32) (percentiles
 		var got mover.Residency
 		switch mode {
 		case "dram":
-			var hh = h
-			hh, err = m.Get(ctx, key)
-			if err == nil {
-				err = m.Release(hh)
+			hh, gerr := m.Get(ctx, key)
+			if gerr == nil {
+				gerr = m.Release(hh)
 			}
+			err = gerr
 		case "nvme":
 			_ = m.DemoteOne(ctx)
 			hh, gerr := m.Get(ctx, key)
@@ -129,7 +130,7 @@ func run(mode string, requests int, rate float64, blockSize uint32) (percentiles
 			got = m.Residency(key)
 		case "miss":
 			if _, gerr := m.Get(ctx, missing); gerr == nil {
-				err = fmt.Errorf("unexpected hit")
+				err = errors.New("unexpected hit")
 			}
 		default:
 			return percentiles{}, fmt.Errorf("unknown mode %q", mode)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -43,14 +44,21 @@ func (d *crashDevice) WriteAt(b []byte, off int64) (int, error) {
 	if err := d.step(); err != nil {
 		return 0, err
 	}
-	return d.Device.WriteAt(b, off)
+	n, err := d.Device.WriteAt(b, off)
+	if err != nil {
+		return n, fmt.Errorf("crash device write: %w", err)
+	}
+	return n, nil
 }
 
 func (d *crashDevice) Sync() error {
 	if err := d.step(); err != nil {
 		return err
 	}
-	return d.Device.Sync()
+	if err := d.Device.Sync(); err != nil {
+		return fmt.Errorf("crash device sync: %w", err)
+	}
+	return nil
 }
 
 func (d *crashDevice) ReadAt(b []byte, off int64) (int, error) {
@@ -60,7 +68,11 @@ func (d *crashDevice) ReadAt(b []byte, off int64) (int, error) {
 	if crashed {
 		return 0, errCrashed
 	}
-	return d.Device.ReadAt(b, off)
+	n, err := d.Device.ReadAt(b, off)
+	if err != nil {
+		return n, fmt.Errorf("crash device read: %w", err)
+	}
+	return n, nil
 }
 
 // TestCrashMatrix injects a crash at every I/O boundary (200 seeded crash
