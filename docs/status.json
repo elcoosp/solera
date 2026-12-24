@@ -213,30 +213,40 @@
   },
   {
     "id": "SO-P5-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G5",
     "deps": [
       "SO-P4-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/chaos/chaos_extended_test.go",
+      "internal/chaos/ioerror_test.go",
+      "internal/mover/crash_test.go"
+    ]
   },
   {
     "id": "SO-P5-02",
-    "status": "pending",
+    "status": "done",
     "gate": "G5",
     "deps": [
       "SO-P5-01"
     ],
-    "evidence": []
+    "evidence": [
+      "cmd/soak/main.go",
+      "bench/raw/soak.txt",
+      "bench/ledger.jsonl"
+    ]
   },
   {
     "id": "SO-P5-03",
-    "status": "pending",
+    "status": "done",
     "gate": "G5",
     "deps": [
       "SO-P5-02"
     ],
-    "evidence": []
+    "evidence": [
+      "docs/SECURITY.md"
+    ]
   },
   {
     "id": "SO-P6-01",
