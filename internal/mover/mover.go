@@ -6,27 +6,51 @@
 package mover
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	oteltrace "go.opentelemetry.io/otel/trace"
+	otelnoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/elcoosp/solera/internal/arena"
 	"github.com/elcoosp/solera/internal/policy"
 	"github.com/elcoosp/solera/internal/pool"
 	"github.com/elcoosp/solera/internal/segment"
 	"github.com/elcoosp/solera/internal/trace"
-	oteltrace "go.opentelemetry.io/otel/trace"
-	otelnoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 var otelTracer oteltrace.Tracer = otelnoop.Tracer{} // replaced by SetTracerProvider
+var tracingEnabled atomic.Bool
 
 // SetTracerProvider configures the OpenTelemetry tracer provider. Call once at
-// startup. If not called, a no-op tracer is used and no traces are exported.
+// startup. If not called, the hot path skips span creation entirely (zero
+// allocations); a no-op tracer is never invoked.
 func SetTracerProvider(tp oteltrace.TracerProvider) {
+	if tp == nil {
+		tracingEnabled.Store(false)
+		return
+	}
 	otelTracer = tp.Tracer("solera.mover")
+	tracingEnabled.Store(true)
+}
+
+func startSpan(ctx context.Context, name string) (context.Context, oteltrace.Span, bool) {
+	if !tracingEnabled.Load() {
+		return ctx, nil, false
+	}
+	ctx, span := otelTracer.Start(ctx, name)
+	return ctx, span, true
+}
+
+func endSpan(span oteltrace.Span, ok bool) {
+	if ok {
+		span.End()
+	}
 }
 
 var (
@@ -34,6 +58,8 @@ var (
 	ErrNotFound = errors.New("solera: not found")
 	// ErrBusy is returned when an operation is attempted on a pinned block.
 	ErrBusy = errors.New("solera: block pinned")
+	// ErrContention is returned when a promotion loses repeated races.
+	ErrContention = errors.New("solera: repeated contention on promote")
 )
 
 // Residency describes where a block currently lives: DRAM, NVMe, both, or free.
@@ -61,13 +87,19 @@ type blockMeta struct {
 
 // Mover coordinates demotion and promotion between the DRAM pool and the NVMe
 // segment log.
+//
+// Locking: m.mu guards meta, dramTo and stage. m.demoteMu serializes demotions
+// so the shared staging buffer is owned by at most one demotion at a time.
+// Policy methods are always called with m.mu held.
 type Mover struct {
-	mu     sync.Mutex
-	pool   *pool.Pool
-	seg    *segment.Segment
-	pol    *policy.Policy
-	meta   map[[32]byte]*blockMeta
-	dramTo map[uint64][32]byte // arena offset -> key
+	mu       sync.Mutex
+	demoteMu sync.Mutex
+	pool     *pool.Pool
+	seg      *segment.Segment
+	pol      *policy.Policy
+	meta     map[[32]byte]*blockMeta
+	dramTo   map[uint64][32]byte // arena offset -> key
+	stage    []byte              // staging buffer for demote copies
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -93,77 +125,88 @@ func (m *Mover) SetPolicy(pol *policy.Policy) {
 }
 
 // Get returns a handle to key's block, promoting it to DRAM if it lives on
-// NVMe. The handle must be released with Release.
+// NVMe. The handle must be released with Release. The DRAM hit path performs
+// zero allocations.
 func (m *Mover) Get(ctx context.Context, key [32]byte) (arena.Handle, error) {
-	ctx, span := otelTracer.Start(ctx, "mover.Get")
-	defer span.End()
+	ctx, span, traced := startSpan(ctx, "mover.Get")
+	defer endSpan(span, traced)
 	if err := ctx.Err(); err != nil {
 		return arena.Handle{}, fmt.Errorf("solera: context error: %w", err)
 	}
-	m.mu.Lock()
-	b := m.meta[key]
-	if b == nil {
+	for attempt := 0; attempt < maxPromoteAttempts; attempt++ {
+		m.mu.Lock()
+		b := m.meta[key]
+		if b == nil {
+			m.mu.Unlock()
+			return arena.Handle{}, ErrNotFound
+		}
+		if b.tier == ResDRAM || b.tier == ResBoth {
+			if m.pol != nil {
+				m.pol.Touch(key, trace.HintLocal)
+				m.pol.Pin(key)
+			}
+			b.pins++
+			m.dramTo[b.dram.Offset] = key
+			h := b.dram
+			m.mu.Unlock()
+			return h, nil
+		}
+		nvmeOff := b.nvme
+		gen := b.gen
 		m.mu.Unlock()
-		return arena.Handle{}, ErrNotFound
-	}
-	if b.tier == ResDRAM || b.tier == ResBoth {
+
+		h, err := m.pool.AllocBlock()
+		if err != nil {
+			return arena.Handle{}, fmt.Errorf("solera: alloc block: %w", err)
+		}
+		data, err := m.pool.Data(h)
+		if err != nil {
+			_ = m.pool.FreeBlock(h)
+			return arena.Handle{}, fmt.Errorf("solera: pool data: %w", err)
+		}
+		_, src, err := m.seg.Read(nvmeOff, &key)
+		if err != nil {
+			_ = m.pool.FreeBlock(h)
+			return arena.Handle{}, fmt.Errorf("solera: segment read: %w", err)
+		}
+		copy(data, src)
+
+		m.mu.Lock()
+		b = m.meta[key]
+		if b == nil {
+			m.mu.Unlock()
+			_ = m.pool.FreeBlock(h)
+			return arena.Handle{}, ErrNotFound
+		}
+		if b.gen != gen || b.nvme != nvmeOff || b.tier != ResNVME {
+			// The block moved while we were reading; retry with fresh state.
+			m.mu.Unlock()
+			_ = m.pool.FreeBlock(h)
+			continue
+		}
 		if m.pol != nil {
 			m.pol.Touch(key, trace.HintLocal)
 			m.pol.Pin(key)
 		}
-		b.pins++
-		h := b.dram
+		b.tier = ResDRAM
+		b.dram = h
+		b.gen++
+		b.pins = 1
 		m.dramTo[h.Offset] = key
 		m.mu.Unlock()
 		return h, nil
 	}
-	nvmeOff := b.nvme
-	gen := b.gen
-	m.mu.Unlock()
-
-	h, err := m.pool.AllocBlock()
-	if err != nil {
-		return arena.Handle{}, fmt.Errorf("solera: alloc block: %w", err)
-	}
-	data, err := m.pool.Data(h)
-	if err != nil {
-		_ = m.pool.FreeBlock(h)
-		return arena.Handle{}, fmt.Errorf("solera: pool data: %w", err)
-	}
-	_, src, err := m.seg.Read(nvmeOff, &key)
-	if err != nil {
-		_ = m.pool.FreeBlock(h)
-		return arena.Handle{}, fmt.Errorf("solera: segment read: %w", err)
-	}
-	copy(data, src)
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b = m.meta[key]
-	if b == nil || (b.tier != ResNVME && b.tier != ResBoth) || b.gen != gen || b.nvme != nvmeOff {
-		_ = m.pool.FreeBlock(h)
-		return arena.Handle{}, ErrNotFound
-	}
-	if b.dram.Length != 0 {
-		_ = m.pool.FreeBlock(b.dram)
-	}
-	if m.pol != nil {
-		m.pol.Touch(key, trace.HintLocal)
-		m.pol.Pin(key)
-	}
-	b.tier = ResDRAM
-	b.dram = h
-	b.gen++
-	b.pins = 1
-	m.dramTo[h.Offset] = key
-	return h, nil
+	return arena.Handle{}, ErrContention
 }
 
-// Put stores data under key in DRAM. Re-putting a DRAM-resident key updates it
-// in place. data must fit one block.
+const maxPromoteAttempts = 8
+
+// Put stores data under key in DRAM. Re-putting a DRAM-resident key with
+// identical bytes is a no-op; with different bytes it returns ErrExists.
+// A key resident on NVMe is overwritten by appending a new record.
 func (m *Mover) Put(ctx context.Context, key [32]byte, data []byte) error {
-	ctx, span := otelTracer.Start(ctx, "mover.Put")
-	defer span.End()
+	ctx, span, traced := startSpan(ctx, "mover.Put")
+	defer endSpan(span, traced)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("solera: context error: %w", err)
 	}
@@ -171,74 +214,37 @@ func (m *Mover) Put(ctx context.Context, key [32]byte, data []byte) error {
 		return pool.ErrTooBig
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	b := m.meta[key]
-	if b != nil && (b.tier == ResDRAM || b.tier == ResBoth) {
-		d, err := m.pool.Data(b.dram)
-		if err != nil {
-			m.mu.Unlock()
-			return fmt.Errorf("solera: pool data: %w", err)
-		}
-		if uint32(len(data)) > m.pool.Size() {
-			m.mu.Unlock()
-			return pool.ErrTooBig
-		}
-		// Compare against full block: data must match the prefix, and any
-		// bytes beyond len(data) in the block must be zero. Otherwise it is
-		// a different block (stale bytes beyond a short write).
-		if !bytesEqual(d[:len(data)], data) || !isZero(d[len(data):]) {
-			m.mu.Unlock()
-			return pool.ErrExists
-		}
-		// ResBoth: keep NVMe in sync by re-appending.
-		if b.tier == ResBoth {
-			off, err := m.seg.Append(key, data)
+	if b != nil {
+		if b.tier == ResDRAM || b.tier == ResBoth {
+			d, err := m.pool.Data(b.dram)
 			if err != nil {
-				m.mu.Unlock()
-				return fmt.Errorf("solera: segment append: %w", err)
+				return fmt.Errorf("solera: pool data: %w", err)
 			}
-			b = m.meta[key]
-			if b == nil || b.tier != ResBoth {
-				m.mu.Unlock()
-				return ErrNotFound
+			if !bytesEqual(d[:len(data)], data) || !isZero(d[len(data):]) {
+				return pool.ErrExists
 			}
-			b.nvme = off
-			b.gen++
-			if m.pol != nil {
-				m.pol.Touch(key, trace.HintLocal)
-			}
+			return nil
 		}
-		m.mu.Unlock()
-		return nil
-	}
-	if b != nil && b.tier == ResNVME {
 		off, err := m.seg.Append(key, data)
-		m.mu.Unlock()
 		if err != nil {
 			return fmt.Errorf("solera: segment append: %w", err)
 		}
-		m.mu.Lock()
-		b = m.meta[key]
-		if b == nil || b.tier != ResNVME {
-			m.mu.Unlock()
-			return ErrNotFound
-		}
+		b.nvme = off
+		b.gen++
 		if m.pol != nil {
 			m.pol.Touch(key, trace.HintLocal)
 		}
-		b.nvme = off
-		b.gen++
-		m.mu.Unlock()
 		return nil
 	}
 	h, err := m.pool.AllocBlock()
 	if err != nil {
-		m.mu.Unlock()
 		return fmt.Errorf("solera: alloc block: %w", err)
 	}
 	d, err := m.pool.Data(h)
 	if err != nil {
 		_ = m.pool.FreeBlock(h)
-		m.mu.Unlock()
 		return fmt.Errorf("solera: pool data: %w", err)
 	}
 	copy(d, data)
@@ -247,51 +253,49 @@ func (m *Mover) Put(ctx context.Context, key [32]byte, data []byte) error {
 	}
 	m.meta[key] = &blockMeta{tier: ResDRAM, dram: h, gen: 1, pins: 0, key: key}
 	m.dramTo[h.Offset] = key
-	m.mu.Unlock()
 	return nil
 }
 
-// Release unpins the block referenced by h.
+// Release unpins the block referenced by h. The block becomes eligible for
+// demotion only when the last pin is released.
 func (m *Mover) Release(h arena.Handle) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	key, ok := m.dramTo[h.Offset]
 	if !ok {
-		m.mu.Unlock()
 		return arena.ErrInvalid
 	}
 	b := m.meta[key]
 	if b == nil || (b.tier != ResDRAM && b.tier != ResBoth) || b.dram.Offset != h.Offset || b.dram.Generation != h.Generation {
-		m.mu.Unlock()
 		return arena.ErrInvalid
 	}
 	if b.pins == 0 {
-		m.mu.Unlock()
 		return errors.New("solera: release of unpinned block")
 	}
 	b.pins--
+	if b.pins == 0 {
+		delete(m.dramTo, h.Offset)
+	}
 	if m.pol != nil {
 		m.pol.Unpin(key)
 	}
-	delete(m.dramTo, h.Offset)
-	m.mu.Unlock()
 	return nil
 }
 
 // Delete removes key. It returns ErrBusy if the block is pinned.
 func (m *Mover) Delete(ctx context.Context, key [32]byte) error {
-	ctx, span := otelTracer.Start(ctx, "mover.Delete")
-	defer span.End()
+	ctx, span, traced := startSpan(ctx, "mover.Delete")
+	defer endSpan(span, traced)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("solera: context error: %w", err)
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	b := m.meta[key]
 	if b == nil {
-		m.mu.Unlock()
 		return ErrNotFound
 	}
 	if b.pins > 0 {
-		m.mu.Unlock()
 		return ErrBusy
 	}
 	if b.tier == ResDRAM || b.tier == ResBoth {
@@ -302,36 +306,51 @@ func (m *Mover) Delete(ctx context.Context, key [32]byte) error {
 		m.pol.Forget(key)
 	}
 	delete(m.meta, key)
-	m.mu.Unlock()
 	return nil
+}
+
+// pickVictimLocked selects an unpinned DRAM-resident block to demote. The
+// policy candidate is preferred; otherwise the lowest key in byte order wins,
+// so victim choice never depends on map iteration order. Caller holds m.mu.
+func (m *Mover) pickVictimLocked() *blockMeta {
+	if m.pol != nil {
+		key := m.pol.DemoteCandidate()
+		if key != ([32]byte{}) {
+			if b := m.meta[key]; b != nil && b.tier == ResDRAM && b.pins == 0 {
+				return b
+			}
+		}
+	}
+	var best *blockMeta
+	for _, b := range m.meta {
+		if b.tier != ResDRAM || b.pins != 0 {
+			continue
+		}
+		if best == nil || bytes.Compare(b.key[:], best.key[:]) < 0 {
+			best = b
+		}
+	}
+	return best
 }
 
 // DemoteOne demotes a single eligible DRAM-resident, unpinned block to NVMe,
 // using the attached policy to pick the victim. In inclusive mode the DRAM
 // copy is retained (tier becomes ResBoth).
+//
+// The block's bytes are copied into the mover's staging buffer while m.mu is
+// held, so the arena block can be freed or reallocated right after the copy
+// without racing against the segment write.
 func (m *Mover) DemoteOne(ctx context.Context) error {
-	ctx, span := otelTracer.Start(ctx, "mover.DemoteOne")
-	defer span.End()
+	ctx, span, traced := startSpan(ctx, "mover.DemoteOne")
+	defer endSpan(span, traced)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("solera: context error: %w", err)
 	}
+	m.demoteMu.Lock()
+	defer m.demoteMu.Unlock()
+
 	m.mu.Lock()
-	var victim *blockMeta
-	if m.pol != nil {
-		key := m.pol.DemoteCandidate()
-		if key != [32]byte{} {
-			victim = m.meta[key]
-		}
-	}
-	if victim == nil || victim.tier != ResDRAM || victim.pins != 0 {
-		// Fall back to scanning meta for any unpinned DRAM block.
-		for _, b := range m.meta {
-			if b.tier == ResDRAM && b.pins == 0 {
-				victim = b
-				break
-			}
-		}
-	}
+	victim := m.pickVictimLocked()
 	if victim == nil {
 		m.mu.Unlock()
 		return errors.New("solera: nothing to demote")
@@ -339,16 +358,19 @@ func (m *Mover) DemoteOne(ctx context.Context) error {
 	key := victim.key
 	h := victim.dram
 	inclusive := m.pol != nil && m.pol.IsInclusive()
-	// Read data while holding m.mu so the block cannot be freed or
-	// reallocated between validation and the data read (TOCTOU guard).
 	data, err := m.pool.Data(h)
 	if err != nil {
 		m.mu.Unlock()
 		return fmt.Errorf("solera: pool data: %w", err)
 	}
+	if cap(m.stage) < len(data) {
+		m.stage = make([]byte, len(data))
+	}
+	stage := m.stage[:len(data)]
+	copy(stage, data)
 	m.mu.Unlock()
 
-	off, err := m.seg.Append(key, data)
+	off, err := m.seg.Append(key, stage)
 	if err != nil {
 		return fmt.Errorf("solera: segment append: %w", err)
 	}
@@ -402,6 +424,16 @@ func (m *Mover) Data(h arena.Handle) ([]byte, error) {
 		return nil, fmt.Errorf("solera: pool data: %w", err)
 	}
 	return d, nil
+}
+
+// Residency reports the current tier of key. It is a diagnostic helper.
+func (m *Mover) Residency(key [32]byte) Residency {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b := m.meta[key]; b != nil {
+		return b.tier
+	}
+	return ResFree
 }
 
 func bytesEqual(a, b []byte) bool {

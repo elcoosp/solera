@@ -44,12 +44,17 @@
   },
   {
     "id": "SO-P1-01",
-    "status": "pending",
+    "status": "done",
     "gate": "G1",
     "deps": [
       "SO-P0-03"
     ],
-    "evidence": []
+    "evidence": [
+      "internal/mover/mover.go",
+      "internal/mover/exclusive_invariant_test.go",
+      "internal/mover/exclusive_model_test.go",
+      "internal/mover/zero_alloc_test.go"
+    ]
   },
   {
     "id": "SO-P1-02",
