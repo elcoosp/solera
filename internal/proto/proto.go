@@ -63,6 +63,9 @@ const (
 	OpData Op = 0x82
 	// OpNotFound indicates the key was not found.
 	OpNotFound Op = 0x83
+	// OpBackpressure indicates the request was refused at a bounded limit and
+	// may be retried; no record was dropped.
+	OpBackpressure Op = 0x84
 )
 
 // Frame is a single protocol message.
@@ -76,7 +79,7 @@ type Frame struct {
 // knownOp reports whether op is a defined wire operation.
 func knownOp(op Op) bool {
 	switch op {
-	case OpPut, OpGet, OpDel, OpRel, OpOK, OpErr, OpData, OpNotFound:
+	case OpPut, OpGet, OpDel, OpRel, OpOK, OpErr, OpData, OpNotFound, OpBackpressure:
 		return true
 	default:
 		return false

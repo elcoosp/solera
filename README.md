@@ -57,9 +57,13 @@ head -3 eval_results.csv
 - **Single authoritative residency**: each live key is DRAM-resident or
   NVMe-resident, never both as a serving copy. Inclusive mode optionally keeps
   the DRAM copy on demote (`policy.Inclusive(true)`).
-- **Write-ahead log**: every `Put` appends a CRC32C-framed record to the segment
-  log and fsyncs before acknowledging. `Delete` writes a tombstone. Recovery
-  replays the log, stops at a torn tail, and truncates it.
+- **Write-ahead log**: every `Put` appends a CRC32C-framed record (format v2,
+  carrying a per-record lineage trace ID) to the segment log and fsyncs before
+  acknowledging. `Delete` writes a tombstone. Recovery replays the log, stops at
+  a torn tail, and truncates it.
+- **Lineage**: each record carries a 16-byte trace ID (derived deterministically
+  from the key and a per-mover sequence), exposed by `Mover.TraceID` and
+  attached to the OTel span as `solera.trace_id`.
 - **Zero-allocation hit path**: `pool.Get` and `mover.Get` on a DRAM hit (with
   `Release`) perform 0 allocations, enforced by `testing.AllocsPerRun` gates in
   CI. Promoting from NVMe reads the log record and is not zero-alloc.
@@ -71,9 +75,25 @@ head -3 eval_results.csv
 - **Typed I/O errors**: `ErrNoSpace`, `ErrIO`, `ErrShortWrite`,
   `ErrDirectUnsupported` wrap the OS error so `errors.Is` works.
 - **Server hardening**: per-connection read/write deadlines, bounded connection
-  count, opt-in per-connection rate limiting (`-conn-rate`, `-conn-burst`),
-  peer-credential authorization, graceful drain on shutdown, separate loopback
-  metrics listener.
+  count (`-max-conns`), opt-in per-connection rate limiting (`-conn-rate`,
+  `-conn-burst`), peer-credential authorization, graceful drain on shutdown,
+  separate loopback metrics listener.
+- **Backpressure**: bounded DRAM pool, segment quota, connections and in-flight
+  requests; exhaustion returns the typed `ErrBackpressure` (wire opcode `0x84`)
+  and is counted in metrics — never a silent drop (`docs/BACKPRESSURE.md`).
+- **Checkpointing**: atomic temp+fsync+rename snapshots with CRC32C integrity
+  and version checks; recovery = checkpoint + WAL tail (`docs/CHECKPOINT_FORMAT.md`).
+- **Dead-letter queue**: corrupt log records found at replay or GC are
+  quarantined durably with key, offset, error, timestamp and retry count; a full
+  DLQ stops the operation instead of dropping data (`internal/dlq`).
+- **Lineage and observability**: each record carries a 16-byte trace ID exposed
+  by `Mover.TraceID`; OTel spans carry `solera.trace_id`; stage latencies are
+  exported as `solera_stage_latency_ms`; `/metrics` exposes backpressure and DLQ
+  counters; pprof endpoints on the metrics listener.
+- **Resource limits**: `-mem-limit` reveals heap pressure early and refuses new
+  writes instead of degrading; segment and DLQ byte quotas are enforced.
+- **Schema evolution**: record format v2 with reserved flag bits rejected as
+  `ErrSchemaIncompatible`; compatibility rules in `docs/SCHEMA_EVOLUTION.md`.
 - **Deterministic tools**: trace generation, eval CSV, GC compaction and log
   replay are seed/log ordered — no map-iteration dependence.
 - **Chaos and soak**: 200-point crash matrix, 500-seed fault-injection suite,
@@ -109,6 +129,12 @@ optimal, LRU and heat across capacities.
 | `-segment` | empty | Segment log file path (empty = in-memory) |
 | `-segment-max` | `262144` | Segment max size in bytes |
 | `-metrics-addr` | `127.0.0.1:2112` | Metrics HTTP listen address (separate listener) |
+| `-checkpoint` | empty | Checkpoint file: recovered on start, written on shutdown |
+| `-dlq` | empty | Dead-letter queue file path |
+| `-dlq-max` | `64MiB` | DLQ byte quota |
+| `-mem-limit` | `0` | Soft heap limit in bytes (0 = unlimited) |
+| `-max-conns` | `1024` | Maximum concurrent connections |
+| `-conn-rate` / `-conn-burst` | `0` / `1024` | Per-connection rate limit |
 
 ## Invariants and gates
 
@@ -136,17 +162,20 @@ Measured on Apple M4 (darwin arm64), in-memory device:
 - `BenchmarkPut`: 0 B/op, 0 allocs/op.
 - `BenchmarkMoverPutGet`: 0 B/op, 0 allocs/op (the benchmark includes the
   write-ahead fsync, so its ns/op is not a hit-path latency).
-- Open-loop loadgen (p50 / p99): DRAM hit 117 µs / 4.8 ms; NVMe promote
-  250 µs / 3.8 ms; miss 118 µs / 3.8 ms — see `bench/raw/loadgen.txt` for the
-  macOS timer-granularity caveat.
+- Pipeline throughput (warm DRAM Get + Release, `BenchmarkPipelineThroughput`):
+  1.38M records/sec; warm-DRAM Get p99 2.9 ms in the open-loop loadgen — both
+  gated in `docs/CLAIMS.md` via `go run ./cmd/claims`.
 
 `cmd/eval` figures: `sh bench/rebuild.sh 42 10000`.
 `cmd/loadgen`: `go run ./cmd/loadgen -mode dram -n 2000 -rate 2000`.
 
 ## Format and security
 
-- Wire and segment-log format v1: `spec/format-v1.md`, with SHA-256 golden
+- Wire and segment-log format v2: `spec/format-v2.md`, with SHA-256 golden
   vectors under `spec/vectors/` checked by `go run ./cmd/vectors -verify`.
+- Checkpoint format: `docs/CHECKPOINT_FORMAT.md`; schema rules:
+  `docs/SCHEMA_EVOLUTION.md`; error taxonomy: `docs/ERRORS.md`; purity
+  contract: `docs/PURITY.md`.
 - Security model and checklist: `docs/SECURITY.md`.
 - Verification ledger from the hardening audit: `docs/AUDIT.md`.
 - Status and the task ratchet: `docs/STATUS.md`, `milestones/`.

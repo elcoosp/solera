@@ -294,5 +294,105 @@
       "bench/raw/soak-10m.txt",
       "docs/STATUS.md"
     ]
+  },
+  {
+    "id": "SO-P7-01",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P6-03"
+    ],
+    "evidence": [
+      "internal/soleraerr/soleraerr.go",
+      "docs/BACKPRESSURE.md",
+      "internal/mover/backpressure_test.go",
+      "client/backpressure_test.go",
+      "cmd/solerad/serve_test.go"
+    ]
+  },
+  {
+    "id": "SO-P7-02",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P7-01"
+    ],
+    "evidence": [
+      "internal/segment/segment.go",
+      "internal/mover/mover.go",
+      "internal/mover/lineage_test.go",
+      "spec/format-v2.md",
+      "internal/metrics/metrics.go"
+    ]
+  },
+  {
+    "id": "SO-P7-03",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P7-02"
+    ],
+    "evidence": [
+      "internal/checkpoint/checkpoint.go",
+      "internal/checkpoint/checkpoint_test.go",
+      "internal/mover/checkpoint_test.go",
+      "docs/CHECKPOINT_FORMAT.md"
+    ]
+  },
+  {
+    "id": "SO-P7-04",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P7-03"
+    ],
+    "evidence": [
+      "internal/dlq/dlq.go",
+      "internal/dlq/dlq_test.go",
+      "internal/segment/gc_dlq_test.go",
+      "internal/mover/dlq_replay_test.go"
+    ]
+  },
+  {
+    "id": "SO-P7-05",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P7-04"
+    ],
+    "evidence": [
+      "cmd/solerad/main.go",
+      "cmd/solerad/serve_test.go"
+    ]
+  },
+  {
+    "id": "SO-P7-06",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P7-05"
+    ],
+    "evidence": [
+      "docs/SCHEMA_EVOLUTION.md",
+      "docs/PURITY.md",
+      "internal/policy/determinism_test.go",
+      "internal/mover/victim_test.go",
+      "internal/segment/segment_test.go"
+    ]
+  },
+  {
+    "id": "SO-P7-07",
+    "status": "done",
+    "gate": "G7",
+    "deps": [
+      "SO-P7-06"
+    ],
+    "evidence": [
+      "docs/CLAIMS.md",
+      "cmd/claims/main.go",
+      ".github/workflows/ci.yml",
+      "bench/ledger.jsonl",
+      "bench/raw/bench-b64e0eb.txt"
+    ]
   }
 ]

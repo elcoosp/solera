@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,11 +192,109 @@ func TestPerConnectionRateLimit(t *testing.T) {
 			denied++
 		case proto.OpNotFound:
 			ok++
-		case proto.OpOK, proto.OpData, proto.OpPut, proto.OpGet, proto.OpDel, proto.OpRel:
+		case proto.OpOK, proto.OpData, proto.OpPut, proto.OpGet, proto.OpDel, proto.OpRel, proto.OpBackpressure:
 			t.Fatalf("unexpected response op %v", r.Op)
 		}
 	}
 	if denied == 0 {
 		t.Fatalf("expected rate limiter to deny some requests (ok=%d denied=%d)", ok, denied)
 	}
+}
+
+// TestBackpressureResponse: a Put refused at a bounded limit receives
+// OpBackpressure rather than a generic error or a silent drop.
+func TestBackpressureResponse(t *testing.T) {
+	dev := device.NewMemDevice(1 << 20)
+	seg, err := segment.Open(dev, 1<<20)
+	if err != nil {
+		t.Fatalf("open segment: %v", err)
+	}
+	m := mover.New(pool.New(64, 1, 1), seg)
+	srv := NewServer(m)
+	sock := fmt.Sprintf("/tmp/solera-bp-%d.sock", os.Getpid())
+	_ = os.Remove(sock)
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close(); _ = os.Remove(sock) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx, l) }()
+	time.Sleep(30 * time.Millisecond)
+
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	ops := make([]proto.Op, 0, 2)
+	for seq := uint32(1); seq <= 2; seq++ {
+		f := proto.Frame{Op: proto.OpPut, Seq: seq, Key: [32]byte{byte(seq)}, Data: make([]byte, 32)}
+		if err := f.Encode(conn); err != nil {
+			t.Fatalf("encode: %v", err)
+		}
+		r, err := proto.Decode(conn)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		ops = append(ops, r.Op)
+	}
+	if ops[0] != proto.OpOK {
+		t.Fatalf("first put: got %v, want OK", ops[0])
+	}
+	if ops[1] != proto.OpBackpressure {
+		t.Fatalf("second put on full pool: got %v, want OpBackpressure", ops[1])
+	}
+	if srv.backpressure.Load() == 0 {
+		t.Fatal("backpressure counter not incremented")
+	}
+}
+
+// TestMemoryLimitRefusesWrites: when the memory soft limit is reached the
+// server refuses new writes with an error frame instead of degrading.
+func TestMemoryLimitRefusesWrites(t *testing.T) {
+	_, _, cancel, sock, err := testServer(t, func(srv *Server) {
+		srv.memLimited.Store(true)
+	})
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	defer cancel()
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	f := proto.Frame{Op: proto.OpPut, Seq: 1, Key: [32]byte{1}, Data: []byte("x")}
+	if err := f.Encode(conn); err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	r, err := proto.Decode(conn)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if r.Op != proto.OpErr {
+		t.Fatalf("expected OpErr under memory limit, got %v", r.Op)
+	}
+}
+
+// TestMemoryWatcherTrips: the sampler marks the server limited when the heap
+// exceeds 90% of the configured soft limit.
+func TestMemoryWatcherTrips(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var limited atomic.Bool
+	go watchMemory(ctx, &limited, 1) // 1 byte: any heap usage trips the limit
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if limited.Load() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("memory watcher did not trip")
 }

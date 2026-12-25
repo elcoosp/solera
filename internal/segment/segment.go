@@ -1,11 +1,12 @@
 // Package segment implements an append-only segment log on top of a Device.
 //
-// Record layout (format v1, little-endian):
+// Record layout (format v2, little-endian):
 //
 //	key      [32]byte
 //	length   uint32   payload length
-//	crc      uint32   CRC32C over key || length || flags || payload
-//	flags    uint32   0 = data, 1 = delete tombstone
+//	crc      uint32   CRC32C over key || length || flags || traceID || payload
+//	flags    uint32   0 = data, bit0 = delete tombstone, other bits reserved (must be 0)
+//	traceID  [16]byte lineage trace identifier carried end to end
 //	payload  [length]byte
 //
 // Every Append is fsync-before-ack: the device is synced before Append returns
@@ -19,10 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"io"
 	"sync"
 
 	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/soleraerr"
 )
 
 var (
@@ -50,20 +51,26 @@ const (
 
 const (
 	// HeaderSize is the on-disk size of a record header in bytes.
-	HeaderSize = 44 // key(32) + length(4) + crc(4) + flags(4)
+	HeaderSize = 60 // key(32) + length(4) + crc(4) + flags(4) + traceID(16)
 	headerSize = HeaderSize
 	maxRecord  = 1 << 22
+	// TraceIDSize is the size of the lineage trace identifier in a record.
+	TraceIDSize = 16
+	// validFlagsMask marks the flag bits this version understands; any other
+	// bit is an incompatible schema and is rejected (docs/SCHEMA_EVOLUTION.md).
+	validFlagsMask Flags = FlagTombstone
 )
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
 // Record is one decoded log record.
 type Record struct {
-	Key    [32]byte
-	Data   []byte
-	Flags  Flags
-	Offset int64
-	Size   int64 // total bytes the record occupies in the log
+	Key     [32]byte
+	Data    []byte
+	Flags   Flags
+	TraceID [TraceIDSize]byte
+	Offset  int64
+	Size    int64 // total bytes the record occupies in the log
 }
 
 // Segment is an append-only log of records. Writes go to one Device; the
@@ -102,14 +109,15 @@ func (s *Segment) Close() error {
 	return nil
 }
 
-// crcHeader computes CRC32C over key, length, flags and data.
-func crcHeader(key [32]byte, length uint32, flags Flags, data []byte) uint32 {
+// crcHeader computes CRC32C over key, length, flags, traceID and data.
+func crcHeader(key [32]byte, length uint32, flags Flags, traceID [TraceIDSize]byte, data []byte) uint32 {
 	h := crc32.New(crcTable)
 	_, _ = h.Write(key[:])
 	var meta [8]byte
 	binary.LittleEndian.PutUint32(meta[0:4], length)
 	binary.LittleEndian.PutUint32(meta[4:8], uint32(flags))
 	_, _ = h.Write(meta[:])
+	_, _ = h.Write(traceID[:])
 	_, _ = h.Write(data)
 	return h.Sum32()
 }
@@ -126,12 +134,24 @@ func (s *Segment) AppendTombstone(key [32]byte) (int64, error) {
 	return s.AppendRecord(key, nil, FlagTombstone)
 }
 
+// AppendRecordTraced writes a record carrying a lineage trace ID.
+func (s *Segment) AppendRecordTraced(key [32]byte, data []byte, flags Flags, traceID [TraceIDSize]byte) (int64, error) {
+	return s.appendRecord(key, data, flags, traceID)
+}
+
 // AppendRecord writes a record with the given flags and fsyncs before
 // returning. An error means the record is not acknowledged; the log may still
 // contain it (at-least-once), and a torn write is truncated on replay.
 func (s *Segment) AppendRecord(key [32]byte, data []byte, flags Flags) (int64, error) {
+	return s.appendRecord(key, data, flags, [TraceIDSize]byte{})
+}
+
+func (s *Segment) appendRecord(key [32]byte, data []byte, flags Flags, traceID [TraceIDSize]byte) (int64, error) {
 	if len(data) > maxRecord {
 		return 0, ErrTooLarge
+	}
+	if flags&^validFlagsMask != 0 {
+		return 0, fmt.Errorf("solera: unknown record flags %#x: %w", flags, soleraerr.ErrSchemaIncompatible)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -140,7 +160,7 @@ func (s *Segment) AppendRecord(key [32]byte, data []byte, flags Flags) (int64, e
 	if off+recSize > s.max {
 		return 0, ErrFull
 	}
-	if err := s.writeRecordLocked(off, key, data, flags); err != nil {
+	if err := s.writeRecordLocked(off, key, data, flags, traceID); err != nil {
 		return 0, err
 	}
 	s.size = off + recSize
@@ -149,13 +169,14 @@ func (s *Segment) AppendRecord(key [32]byte, data []byte, flags Flags) (int64, e
 
 // writeRecordLocked writes one framed record at off and fsyncs. Caller holds
 // s.mu and has already checked that off+recordSize <= s.max.
-func (s *Segment) writeRecordLocked(off int64, key [32]byte, data []byte, flags Flags) error {
-	crc := crcHeader(key, uint32(len(data)), flags, data)
+func (s *Segment) writeRecordLocked(off int64, key [32]byte, data []byte, flags Flags, traceID [TraceIDSize]byte) error {
+	crc := crcHeader(key, uint32(len(data)), flags, traceID, data)
 	var header [headerSize]byte
 	copy(header[:32], key[:])
 	binary.LittleEndian.PutUint32(header[32:36], uint32(len(data)))
 	binary.LittleEndian.PutUint32(header[36:40], crc)
 	binary.LittleEndian.PutUint32(header[40:44], uint32(flags))
+	copy(header[44:60], traceID[:])
 	if _, err := s.dev.WriteAt(header[:], off); err != nil {
 		return fmt.Errorf("solera: segment write header at %d: %w", off, err)
 	}
@@ -172,9 +193,10 @@ func (s *Segment) writeRecordLocked(off int64, key [32]byte, data []byte, flags 
 
 // RewriteRecord is one record to lay down during Rewrite.
 type RewriteRecord struct {
-	Key   [32]byte
-	Data  []byte
-	Flags Flags
+	Key     [32]byte
+	Data    []byte
+	Flags   Flags
+	TraceID [TraceIDSize]byte
 }
 
 // Rewrite replaces the whole log with recs in order, starting at offset 0, and
@@ -189,11 +211,14 @@ func (s *Segment) Rewrite(recs []RewriteRecord) ([]int64, error) {
 		if len(r.Data) > maxRecord {
 			return nil, ErrTooLarge
 		}
+		if r.Flags&^validFlagsMask != 0 {
+			return nil, fmt.Errorf("solera: unknown record flags %#x: %w", r.Flags, soleraerr.ErrSchemaIncompatible)
+		}
 		recSize := int64(headerSize) + int64(len(r.Data))
 		if off+recSize > s.max {
 			return nil, ErrFull
 		}
-		if err := s.writeRecordLocked(off, r.Key, r.Data, r.Flags); err != nil {
+		if err := s.writeRecordLocked(off, r.Key, r.Data, r.Flags, r.TraceID); err != nil {
 			return nil, err
 		}
 		offs[i] = off
@@ -237,13 +262,14 @@ func (s *Segment) readRecordLocked(offset int64) (Record, error) {
 	length := binary.LittleEndian.Uint32(header[32:36])
 	crcStored := binary.LittleEndian.Uint32(header[36:40])
 	rec.Flags = Flags(binary.LittleEndian.Uint32(header[40:44]))
+	copy(rec.TraceID[:], header[44:60])
 	rec.Offset = offset
 	rec.Size = int64(headerSize) + int64(length)
 	if length > maxRecord {
 		return rec, ErrTorn
 	}
-	if rec.Flags != FlagData && rec.Flags != FlagTombstone {
-		return rec, ErrTorn
+	if rec.Flags&^validFlagsMask != 0 {
+		return rec, fmt.Errorf("solera: unknown record flags %#x: %w", rec.Flags, soleraerr.ErrSchemaIncompatible)
 	}
 	if length > 0 {
 		rec.Data = make([]byte, length)
@@ -251,7 +277,7 @@ func (s *Segment) readRecordLocked(offset int64) (Record, error) {
 			return rec, fmt.Errorf("solera: segment read data at %d: %w", offset+headerSize, err)
 		}
 	}
-	if crcHeader(rec.Key, length, rec.Flags, rec.Data) != crcStored {
+	if crcHeader(rec.Key, length, rec.Flags, rec.TraceID, rec.Data) != crcStored {
 		return rec, ErrTorn
 	}
 	return rec, nil
@@ -261,25 +287,28 @@ func (s *Segment) readRecordLocked(offset int64) (Record, error) {
 // order. On a torn or unreadable tail it stops and truncates the log at the
 // last valid record boundary, so subsequent appends reuse the torn space.
 func (s *Segment) Replay() []Record {
+	records, _, _ := s.ReplayReport()
+	return records
+}
+
+// ReplayReport is Replay with diagnostics: stopped is true when replay ended
+// at a torn or unreadable record rather than at the log's end, and end is the
+// offset of the last valid record (the truncation point).
+func (s *Segment) ReplayReport() (records []Record, stopped bool, end int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var records []Record
 	off := int64(0)
 	for off+int64(headerSize) <= s.max {
 		rec, err := s.readRecordLocked(off)
 		if err != nil {
-			if errors.Is(err, ErrTorn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				break
-			}
-			// A slog-free structural stop: any read error at the tail ends
-			// replay and the tail is truncated.
+			stopped = true
 			break
 		}
 		records = append(records, rec)
 		off = rec.Offset + rec.Size
 	}
 	s.size = off
-	return records
+	return records, stopped, off
 }
 
 // Size returns the number of bytes appended to this segment.

@@ -7,12 +7,15 @@ package segment
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/dlq"
 )
 
 var (
@@ -34,12 +37,23 @@ type Collector struct {
 	max  int64
 	dev  func() (device.Device, error) // factory for a fresh device per segment
 	wa   float64                       // last GC write amplification
+	dlq  *dlq.Queue                    // optional quarantine for unreadable records
+	now  func() time.Time
 }
 
 // NewCollector builds a Collector whose segments hold at most maxSegment bytes
 // each, backing each segment with a fresh device from dev.
 func NewCollector(maxSegment int64, dev func() (device.Device, error)) *Collector {
-	return &Collector{max: maxSegment, dev: dev, live: make(map[[32]byte]ref)}
+	return &Collector{max: maxSegment, dev: dev, live: make(map[[32]byte]ref), now: time.Now}
+}
+
+// SetDLQ attaches a dead-letter queue. A live record that cannot be read during
+// GC is quarantined there instead of aborting compaction; if the queue is full
+// GC returns ErrDLQFull and leaves the segments untouched.
+func (c *Collector) SetDLQ(q *dlq.Queue) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dlq = q
 }
 
 func (c *Collector) current() (*Segment, error) {
@@ -161,7 +175,20 @@ func (c *Collector) GC() (float64, error) {
 		r := c.live[key]
 		_, data, err := c.segs[r.seg].Read(r.off, &key)
 		if err != nil {
-			return 0, fmt.Errorf("solera: gc read %x: %w", key[:4], err)
+			if c.dlq == nil {
+				return 0, fmt.Errorf("solera: gc read %x: %w", key[:4], err)
+			}
+			if derr := c.dlq.Append(dlq.Entry{
+				Key:       hex.EncodeToString(key[:]),
+				Offset:    r.off,
+				Error:     err.Error(),
+				Timestamp: c.now(),
+				Source:    "gc",
+			}); derr != nil {
+				return 0, fmt.Errorf("solera: gc quarantine %x: %w", key[:4], derr)
+			}
+			delete(c.live, key)
+			continue
 		}
 		off, err := cur.Append(key, data)
 		if errors.Is(err, ErrFull) {

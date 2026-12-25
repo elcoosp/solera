@@ -120,7 +120,7 @@ func protoGet(conn net.Conn, key [32]byte) (proto.Handle, []byte, error) {
 }
 
 func protoErr(op proto.Op) error {
-	switch op {
+	switch op { //nolint:exhaustive // only error ops are enumerated; anything else is an error
 	case proto.OpErr:
 		return errors.New("server error")
 	case proto.OpNotFound:

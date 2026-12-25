@@ -1,10 +1,12 @@
 package segment
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
 
 	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/soleraerr"
 )
 
 // TestAppendRead is the S05 acceptance path: records appended to a segment are
@@ -76,4 +78,52 @@ func bytesRepeat(b byte, n int) []byte {
 		out[i] = b
 	}
 	return out
+}
+
+// TestUnknownFlagsAreSchemaIncompatible: a record with a reserved flag bit is
+// rejected as a schema violation (not silently treated as data).
+func TestUnknownFlagsAreSchemaIncompatible(t *testing.T) {
+	dev := device.NewMemDevice(1 << 20)
+	seg, err := Open(dev, 1<<20)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := seg.AppendRecord([32]byte{1}, []byte("x"), Flags(1<<3)); !errors.Is(err, soleraerr.ErrSchemaIncompatible) {
+		t.Fatalf("expected ErrSchemaIncompatible on encode, got %v", err)
+	}
+	// Craft a valid record then flip a reserved flag bit in the header.
+	off, err := seg.Append([32]byte{1}, []byte("hello"))
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	var flagBuf [4]byte
+	binary.LittleEndian.PutUint32(flagBuf[:], uint32(1<<5))
+	if _, err := dev.WriteAt(flagBuf[:], off+40); err != nil {
+		t.Fatalf("corrupt flags: %v", err)
+	}
+	if _, err := seg.ReadRecord(off); !errors.Is(err, soleraerr.ErrSchemaIncompatible) {
+		t.Fatalf("expected ErrSchemaIncompatible on decode, got %v", err)
+	}
+}
+
+// TestTraceIDRoundTrip: a record's trace ID survives write and read.
+func TestTraceIDRoundTrip(t *testing.T) {
+	dev := device.NewMemDevice(1 << 20)
+	seg, err := Open(dev, 1<<20)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	var traceID [TraceIDSize]byte
+	copy(traceID[:], "0123456789abcdef")
+	off, err := seg.AppendRecordTraced([32]byte{2}, []byte("data"), FlagData, traceID)
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	rec, err := seg.ReadRecord(off)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if rec.TraceID != traceID {
+		t.Fatalf("trace mismatch: %x vs %x", rec.TraceID, traceID)
+	}
 }

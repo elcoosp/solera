@@ -12,14 +12,18 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/elcoosp/solera/internal/pool"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 )
 
 var otelMeter metric.Meter = noop.Meter{} // replaced by SetMeterProvider
+var otelEnabled atomic.Bool               // true once a real MeterProvider is set
+var stageLatency metric.Float64Histogram  // set by initInstruments
 
 // OTel instruments (created lazily on first Collect).
 var (
@@ -40,8 +44,20 @@ var (
 // exported.
 func SetMeterProvider(mp metric.MeterProvider) {
 	otelMeter = mp.Meter("solera")
+	otelEnabled.Store(mp != nil)
 	instrumentsInit = sync.Once{} // reset so instruments are created on next Collect
 	instrumentsErr = nil
+}
+
+// ObserveStage records the latency of one pipeline stage (put, get, demote,
+// promote, replay) on the OTel histogram. It is a no-op until a MeterProvider
+// is configured, so the hot path stays allocation-free by default.
+func ObserveStage(ctx context.Context, stage string, d time.Duration) {
+	if !otelEnabled.Load() || stageLatency == nil {
+		return
+	}
+	stageLatency.Record(ctx, d.Seconds()*1000,
+		metric.WithAttributes(attribute.String("stage", stage)))
 }
 
 // initInstruments creates OTel instruments on first Collect.
@@ -91,6 +107,12 @@ func initInstruments() {
 	pinnedBlocks, instrumentsErr = otelMeter.Int64Gauge("solera_pinned_blocks",
 		metric.WithDescription("Pinned DRAM blocks"),
 		metric.WithUnit("{block}"))
+	if instrumentsErr != nil {
+		return
+	}
+	stageLatency, instrumentsErr = otelMeter.Float64Histogram("solera_stage_latency_ms",
+		metric.WithDescription("Per-stage pipeline latency in milliseconds"),
+		metric.WithUnit("ms"))
 }
 
 // Metrics is a point-in-time snapshot of the cache.
@@ -104,21 +126,34 @@ type Metrics struct {
 	WriteAmplification  float64 `json:"write_amplification"`
 	Fragmentation       float64 `json:"fragmentation"`
 	PinnedBlocks        uint32  `json:"pinned_blocks"`
+	BackpressureEvents  uint64  `json:"backpressure_events"`
+	DLQRecords          uint64  `json:"dlq_records"`
 }
 
 // Collector gathers metrics from the pool and an NVME byte-size provider.
 type Collector struct {
-	mu        sync.Mutex
-	pool      *pool.Pool
-	blockSize uint32
-	nvmeBytes func() int64
-	lastWA    float64
+	mu           sync.Mutex
+	pool         *pool.Pool
+	blockSize    uint32
+	nvmeBytes    func() int64
+	lastWA       float64
+	backpressure func() uint64
+	dlq          func() uint64
 }
 
 // New creates a Collector that samples metrics from the pool and an NVMe
 // byte-size provider.
 func New(p *pool.Pool, nvmeBytes func() int64) *Collector {
 	return &Collector{pool: p, blockSize: p.Size(), nvmeBytes: nvmeBytes}
+}
+
+// SetCounters attaches monotonic counters for backpressure events and DLQ
+// records so they appear in the metrics snapshot and Prometheus output.
+func (c *Collector) SetCounters(backpressure, dlq func() uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.backpressure = backpressure
+	c.dlq = dlq
 }
 
 // Collect samples current metrics.
@@ -133,7 +168,16 @@ func (c *Collector) Collect(ctx context.Context) Metrics {
 		util = float64(st.Allocated) / float64(st.Blocks)
 	}
 	wa := c.lastWA
+	bpFn := c.backpressure
+	dlqFn := c.dlq
 	c.mu.Unlock()
+	var bpCount, dlqCount uint64
+	if bpFn != nil {
+		bpCount = bpFn()
+	}
+	if dlqFn != nil {
+		dlqCount = dlqFn()
+	}
 
 	var nvmeVal uint64
 	if c.nvmeBytes != nil {
@@ -150,6 +194,8 @@ func (c *Collector) Collect(ctx context.Context) Metrics {
 		WriteAmplification:  wa,
 		Fragmentation:       1.0 - util,
 		PinnedBlocks:        st.Pinned,
+		BackpressureEvents:  bpCount,
+		DLQRecords:          dlqCount,
 	}
 
 	// Record OTel metrics (best-effort; no-op if instruments failed to create).
@@ -224,6 +270,12 @@ func (m Metrics) WritePrometheus(w io.Writer) error {
 		return err
 	}
 	if err := writeGauge("solera_pinned_blocks", "Pinned DRAM blocks", "{block}", float64(m.PinnedBlocks)); err != nil {
+		return err
+	}
+	if err := writeGauge("solera_backpressure_events", "Requests refused at a bounded limit", "1", float64(m.BackpressureEvents)); err != nil {
+		return err
+	}
+	if err := writeGauge("solera_dlq_records", "Records quarantined in the dead-letter queue", "{record}", float64(m.DLQRecords)); err != nil {
 		return err
 	}
 	return nil
