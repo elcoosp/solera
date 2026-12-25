@@ -26,6 +26,7 @@ type segRecord struct {
 	Offset int64  `json:"offset"`
 	Size   int64  `json:"size"`
 	Flags  uint32 `json:"flags"`
+	Trace  string `json:"trace"`
 	Key    string `json:"key"`
 	Data   string `json:"data"`
 }
@@ -65,7 +66,11 @@ func buildSegment() ([]byte, []segRecord, error) {
 	}
 	keyA := [32]byte{0xaa}
 	keyB := [32]byte{0xbb}
-	if _, err := seg.Append(keyA, []byte("hello")); err != nil {
+	var traceA [segment.TraceIDSize]byte
+	for i := range traceA {
+		traceA[i] = byte(0xa0 + i)
+	}
+	if _, err := seg.AppendRecordTraced(keyA, []byte("hello"), segment.FlagData, traceA); err != nil {
 		return nil, nil, fmt.Errorf("append A: %w", err)
 	}
 	dataB := bytes.Repeat([]byte{0x42}, 100)
@@ -85,6 +90,7 @@ func buildSegment() ([]byte, []segRecord, error) {
 			Offset: r.Offset,
 			Size:   r.Size,
 			Flags:  uint32(r.Flags),
+			Trace:  hex.EncodeToString(r.TraceID[:]),
 			Key:    hex.EncodeToString(r.Key[:]),
 			Data:   hex.EncodeToString(r.Data),
 		})
@@ -198,7 +204,8 @@ func runVerify(dir string) error {
 	for _, r := range seg.Replay() {
 		gotRecs = append(gotRecs, segRecord{
 			Offset: r.Offset, Size: r.Size, Flags: uint32(r.Flags),
-			Key: hex.EncodeToString(r.Key[:]), Data: hex.EncodeToString(r.Data),
+			Trace: hex.EncodeToString(r.TraceID[:]),
+			Key:   hex.EncodeToString(r.Key[:]), Data: hex.EncodeToString(r.Data),
 		})
 	}
 	if err := compareJSON(filepath.Join(dir, "segment-basic.json"), gotRecs, wantRecs); err != nil {

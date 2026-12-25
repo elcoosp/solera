@@ -31,6 +31,9 @@ awk -v commit="$COMMIT" -v gov="$GOV" -v hw="$HW" -v raw="$RAW" '
     printf("{\"commit\":\"%s\",\"go\":\"%s\",\"hardware\":\"%s\",\"cmd\":\"go test -bench=. -benchmem ./internal/pool/ ./internal/mover/\",\"raw_path\":\"%s\",\"benchmark\":\"%s\",\"metric\":\"ns/op\",\"value\":%s}\n", commit, gov, hw, raw, name, ns)
     printf("{\"commit\":\"%s\",\"go\":\"%s\",\"hardware\":\"%s\",\"cmd\":\"go test -bench=. -benchmem ./internal/pool/ ./internal/mover/\",\"raw_path\":\"%s\",\"benchmark\":\"%s\",\"metric\":\"B/op\",\"value\":%s}\n", commit, gov, hw, raw, name, b)
     printf("{\"commit\":\"%s\",\"go\":\"%s\",\"hardware\":\"%s\",\"cmd\":\"go test -bench=. -benchmem ./internal/pool/ ./internal/mover/\",\"raw_path\":\"%s\",\"benchmark\":\"%s\",\"metric\":\"allocs/op\",\"value\":%s}\n", commit, gov, hw, raw, name, a)
+    if (name == "BenchmarkPipelineThroughput" && ns > 0) {
+        printf("{\"commit\":\"%s\",\"go\":\"%s\",\"hardware\":\"%s\",\"cmd\":\"go test -bench=. -benchmem ./internal/pool/ ./internal/mover/\",\"raw_path\":\"%s\",\"benchmark\":\"%s\",\"metric\":\"records_per_sec\",\"value\":%.0f}\n", commit, gov, hw, raw, name, 1000000000 / ns)
+    }
 }' "$RAW" >> bench/ledger.jsonl
 
 echo "[ledger] appended $(wc -l < "$RAW" | tr -d ' ') raw lines from $RAW to bench/ledger.jsonl"

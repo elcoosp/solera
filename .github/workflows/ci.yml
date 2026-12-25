@@ -40,6 +40,10 @@ jobs:
         run: go test -run 'TestAckedPutIsFsynced|TestAckedPutSurvivesRestart' ./internal/mover/
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: claims ledger gate
+        run: go run ./cmd/claims
+      - name: format vectors gate
+        run: go run ./cmd/vectors -verify
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   fuzz-nightly:

@@ -15,6 +15,7 @@ import (
 
 	"github.com/elcoosp/solera/internal/arena"
 	"github.com/elcoosp/solera/internal/index"
+	"github.com/elcoosp/solera/internal/soleraerr"
 )
 
 var (
@@ -155,6 +156,9 @@ func (p *Pool) Put(ctx context.Context, k Key, data []byte) error {
 	h, err := p.arena.Alloc()
 	if err != nil {
 		p.mu.Unlock()
+		if errors.Is(err, arena.ErrExhausted) {
+			return fmt.Errorf("%w: %w", soleraerr.ErrBackpressure, fmt.Errorf("solera: arena alloc: %w", err))
+		}
 		return fmt.Errorf("solera: arena alloc: %w", err)
 	}
 	d, err := p.blockData(h)
@@ -225,6 +229,9 @@ func (p *Pool) AllocBlock() (Handle, error) {
 	defer p.mu.Unlock()
 	h, err := p.arena.Alloc()
 	if err != nil {
+		if errors.Is(err, arena.ErrExhausted) {
+			return Handle{}, fmt.Errorf("%w: %w", soleraerr.ErrBackpressure, fmt.Errorf("solera: arena alloc: %w", err))
+		}
 		return Handle{}, fmt.Errorf("solera: arena alloc: %w", err)
 	}
 	return h, nil

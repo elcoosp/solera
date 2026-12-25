@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/elcoosp/solera/internal/proto"
+	"github.com/elcoosp/solera/internal/soleraerr"
 )
 
 const (
@@ -174,10 +175,16 @@ func (c *Conn) Put(ctx context.Context, key [32]byte, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("solera: put: %w", err)
 	}
-	if r.Op != proto.OpOK {
+	switch r.Op {
+	case proto.OpOK:
+		return nil
+	case proto.OpBackpressure:
+		return fmt.Errorf("solera: put: %w", soleraerr.ErrBackpressure)
+	case proto.OpErr:
 		return errServer
+	default:
+		return errUnexpected
 	}
-	return nil
 }
 
 // Get pins the block for key and returns a handle plus the block bytes read
@@ -224,10 +231,16 @@ func (c *Conn) Delete(ctx context.Context, key [32]byte) error {
 	if err != nil {
 		return fmt.Errorf("solera: delete: %w", err)
 	}
-	if r.Op != proto.OpOK {
+	switch r.Op {
+	case proto.OpOK:
+		return nil
+	case proto.OpBackpressure:
+		return fmt.Errorf("solera: delete: %w", soleraerr.ErrBackpressure)
+	case proto.OpErr:
 		return errServer
+	default:
+		return errUnexpected
 	}
-	return nil
 }
 
 // Close closes the connection and unblocks the reader. Any in-flight calls

@@ -15,17 +15,21 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/elcoosp/solera/internal/arena"
 	"github.com/elcoosp/solera/internal/device"
+	"github.com/elcoosp/solera/internal/dlq"
 	"github.com/elcoosp/solera/internal/metrics"
 	"github.com/elcoosp/solera/internal/mover"
 	"github.com/elcoosp/solera/internal/pool"
 	"github.com/elcoosp/solera/internal/proto"
 	"github.com/elcoosp/solera/internal/segment"
+	"github.com/elcoosp/solera/internal/soleraerr"
 )
 
 var (
@@ -39,6 +43,11 @@ var (
 	mutexProf   = flag.Int("mutex-profile-fraction", 0, "mutex profiler fraction (1/all mutexes, 0=off)")
 	connRate    = flag.Float64("conn-rate", 0, "per-connection request rate limit in requests/second (0 = unlimited)")
 	connBurst   = flag.Int("conn-burst", 1024, "per-connection burst size for the rate limiter")
+	maxConns    = flag.Int("max-conns", 1024, "maximum concurrent connections; excess connections are closed")
+	ckptPath    = flag.String("checkpoint", "", "checkpoint file path (empty = no checkpointing)")
+	dlqPath     = flag.String("dlq", "", "dead-letter queue file path (empty = no quarantine)")
+	dlqMax      = flag.Int64("dlq-max", 64<<20, "dead-letter queue byte quota")
+	memLimit    = flag.Int64("mem-limit", 0, "soft heap limit in bytes (0 = unlimited); writes are refused when 90% is reached")
 )
 
 // Server serves the binary protocol over UDS. It owns the connection set so a
@@ -56,6 +65,11 @@ type Server struct {
 	wg    sync.WaitGroup
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
+
+	backpressure atomic.Uint64
+	dlqRecords   atomic.Uint64
+	dlqLen       func() uint64
+	memLimited   atomic.Bool
 }
 
 // NewServer builds a server with peer-credential authorization (same UID),
@@ -121,8 +135,15 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		}
 		switch f.Op {
 		case proto.OpPut:
-			if err := s.mover.Put(ctx, f.Key, f.Data); err != nil {
+			if s.memLimited.Load() {
 				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+					return
+				}
+				continue
+			}
+			if err := s.mover.Put(ctx, f.Key, f.Data); err != nil {
+				op := s.errorOp(err)
+				if s.send(conn, proto.Frame{Op: op, Seq: f.Seq}) != nil {
 					return
 				}
 			} else if s.send(conn, proto.Frame{Op: proto.OpOK, Seq: f.Seq}) != nil {
@@ -185,7 +206,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			}
 		case proto.OpDel:
 			if err := s.mover.Delete(ctx, f.Key); err != nil {
-				if s.send(conn, proto.Frame{Op: proto.OpErr, Seq: f.Seq}) != nil {
+				op := s.errorOp(err)
+				if s.send(conn, proto.Frame{Op: op, Seq: f.Seq}) != nil {
 					return
 				}
 			} else if s.send(conn, proto.Frame{Op: proto.OpOK, Seq: f.Seq}) != nil {
@@ -282,6 +304,44 @@ func (b *tokenBucket) allow(now time.Time) bool {
 	return true
 }
 
+// errorOp maps a mover error onto the response opcode.
+func (s *Server) errorOp(err error) proto.Op {
+	switch {
+	case errors.Is(err, mover.ErrNotFound):
+		return proto.OpNotFound
+	case errors.Is(err, soleraerr.ErrBackpressure):
+		s.backpressure.Add(1)
+		return proto.OpBackpressure
+	case errors.Is(err, soleraerr.ErrResourceExhausted):
+		return proto.OpErr
+	default:
+		return proto.OpErr
+	}
+}
+
+// watchMemory samples the heap once per second and marks the server
+// resource-limited when the soft limit is approached, so new writes are
+// refused with an explicit error instead of degrading silently.
+func watchMemory(ctx context.Context, limited *atomic.Bool, limit int64) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var ms runtime.MemStats
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runtime.ReadMemStats(&ms)
+			over := int64(ms.HeapAlloc) > limit*9/10
+			if over && !limited.Swap(true) {
+				slog.Error("memory soft limit reached; refusing writes", "heap_bytes", ms.HeapAlloc, "limit_bytes", limit)
+			} else if !over && limited.Swap(false) {
+				slog.Info("memory pressure relieved")
+			}
+		}
+	}
+}
+
 func (s *Server) send(conn net.Conn, f proto.Frame) error {
 	if s.writeTimeout > 0 {
 		_ = conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
@@ -329,12 +389,37 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("open segment: %w", err)
 	}
 	p := pool.New(uint32(*blockSize), int(*numBlocks), 8)
-	m := mover.New(p, seg)
+	var q *dlq.Queue
+	if *dlqPath != "" {
+		q, err = dlq.Open(*dlqPath, *dlqMax)
+		if err != nil {
+			_ = seg.Close()
+			return fmt.Errorf("open dlq: %w", err)
+		}
+	}
+	m, err := mover.NewWithOptions(p, seg, mover.Options{CheckpointPath: *ckptPath, DLQ: q})
+	if err != nil {
+		_ = seg.Close()
+		return fmt.Errorf("recover mover: %w", err)
+	}
 	srv := NewServer(m)
+	srv.maxConns = *maxConns
+	if q != nil {
+		srv.dlqLen = q.Len
+	}
+	if *memLimit > 0 {
+		debug.SetMemoryLimit(*memLimit)
+		go watchMemory(ctx, &srv.memLimited, *memLimit)
+	}
 	srv.connRate = *connRate
 	srv.connBurst = *connBurst
 
 	mc := metrics.New(p, seg.Size)
+	dlqCount := srv.dlqRecords.Load
+	if srv.dlqLen != nil {
+		dlqCount = srv.dlqLen
+	}
+	mc.SetCounters(srv.backpressure.Load, dlqCount)
 	var httpSrv *http.Server
 	if *metricsAddr != "" {
 		ln, err := net.Listen("tcp", *metricsAddr)
@@ -370,6 +455,11 @@ func run(ctx context.Context) error {
 	defer func() { _ = os.Remove(*socket) }()
 
 	serveErr := srv.Serve(ctx, l)
+	if *ckptPath != "" {
+		if cerr := m.Checkpoint(*ckptPath); cerr != nil {
+			slog.Error("final checkpoint", "err", cerr)
+		}
+	}
 	if httpSrv != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = httpSrv.Shutdown(shutdownCtx)
