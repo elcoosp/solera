@@ -6,7 +6,7 @@ STATICCHECK_VERSION ?= v0.8.2
 GOLANGCI_VERSION   ?= v2.16.0
 GOVULN_VERSION     ?= v1.11.0
 
-.PHONY: all check fmt fmt-check vet staticcheck lint test gates vuln tidy fuzz
+.PHONY: all check fmt fmt-check vet staticcheck lint test gates vuln tidy fuzz bench-abba
 
 all: check
 
@@ -43,6 +43,13 @@ vuln:
 
 fuzz:
 	@$(GO) test -fuzz=Fuzz -fuzztime=60s ./internal/proto/
+
+# Interleaved ABBA benchmark between two refs (default HEAD~1 vs HEAD), 5 pairs.
+A ?= HEAD~1
+B ?= HEAD
+PAIRS ?= 5
+bench-abba:
+	@sh bench/abba.sh $(A) $(B) $(PAIRS)
 
 tidy:
 	@$(GO) mod tidy
