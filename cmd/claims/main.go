@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -22,36 +23,44 @@ type ledgerRow struct {
 }
 
 func main() {
-	rows, err := loadLedger("bench/ledger.jsonl")
+	failed, total, err := validate("bench/ledger.jsonl", "docs/CLAIMS.md", os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "claims:", err)
 		os.Exit(1)
 	}
-	claims, err := loadClaims("docs/CLAIMS.md")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "claims:", err)
+	if failed > 0 {
+		fmt.Fprintf(os.Stderr, "%d of %d claim(s) not backed by the ledger\n", failed, total)
 		os.Exit(1)
 	}
-	failed := 0
+	fmt.Printf("all %d claims are ledger-backed\n", total)
+}
+
+// validate checks every claim in the claims file against the ledger and
+// returns the number of failures and the number of claims checked.
+func validate(ledgerPath, claimsPath string, out io.Writer) (failed, total int, err error) {
+	rows, err := loadLedger(ledgerPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	claims, err := loadClaims(claimsPath)
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, c := range claims {
 		v, ok := latest(rows, c.benchmark, c.metric)
 		if !ok {
-			fmt.Printf("FAIL %-12s no ledger row for %s/%s\n", c.id, c.benchmark, c.metric)
+			fmt.Fprintf(out, "FAIL %-12s no ledger row for %s/%s\n", c.id, c.benchmark, c.metric)
 			failed++
 			continue
 		}
 		if !c.check(v) {
-			fmt.Printf("FAIL %-12s %s/%s = %g, bound %s %g\n", c.id, c.benchmark, c.metric, v, c.op, c.bound)
+			fmt.Fprintf(out, "FAIL %-12s %s/%s = %g, bound %s %g\n", c.id, c.benchmark, c.metric, v, c.op, c.bound)
 			failed++
 			continue
 		}
-		fmt.Printf("ok   %-12s %s/%s = %g\n", c.id, c.benchmark, c.metric, v)
+		fmt.Fprintf(out, "ok   %-12s %s/%s = %g\n", c.id, c.benchmark, c.metric, v)
 	}
-	if failed > 0 {
-		fmt.Fprintf(os.Stderr, "%d claim(s) not backed by the ledger\n", failed)
-		os.Exit(1)
-	}
-	fmt.Printf("all %d claims are ledger-backed\n", len(claims))
+	return failed, len(claims), nil
 }
 
 type claim struct {
