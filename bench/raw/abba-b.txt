@@ -1,0 +1,10 @@
+BenchmarkMoverDemotePromote-10    	   26984	     28743 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   14004	     26856 ns/op	       4 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   13884	     29074 ns/op	       4 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   21836	     23072 ns/op	       3 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   23419	     31386 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   27615	     14620 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   35013	      9441 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   38773	     10094 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   38059	      9853 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   10000	     58046 ns/op	       6 B/op	       0 allocs/op

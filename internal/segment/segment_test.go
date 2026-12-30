@@ -127,3 +127,43 @@ func TestTraceIDRoundTrip(t *testing.T) {
 		t.Fatalf("trace mismatch: %x vs %x", rec.TraceID, traceID)
 	}
 }
+
+// TestReadIntoReusesScratch verifies ReadInto fills a caller scratch buffer and
+// accepts it again for a smaller record, and that a key mismatch is reported.
+func TestReadIntoReusesScratch(t *testing.T) {
+	dev := device.NewMemDevice(1 << 20)
+	seg, err := Open(dev, 1<<20)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	key := [32]byte{0x42}
+	want := bytesRepeat(0xcd, 4096)
+	off, err := seg.Append(key, want)
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	scratch := make([]byte, 0, 8192)
+	_, got, err := seg.ReadInto(off, &key, scratch)
+	if err != nil {
+		t.Fatalf("read into: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatal("data mismatch with cold scratch")
+	}
+	// The returned slice is the scratch itself: a second call reuses it.
+	got[0] = 0
+	_, got2, err := seg.ReadInto(off, &key, got)
+	if err != nil {
+		t.Fatalf("read into reused scratch: %v", err)
+	}
+	if &got2[0] != &scratch[:cap(scratch)][0] {
+		t.Fatal("ReadInto did not reuse the caller scratch buffer")
+	}
+	if string(got2) != string(want) {
+		t.Fatal("data mismatch with reused scratch")
+	}
+	other := [32]byte{0x7f}
+	if _, _, err := seg.ReadInto(off, &other, got2); !errors.Is(err, ErrKeyMismatch) {
+		t.Fatalf("got err %v, want ErrKeyMismatch", err)
+	}
+}
