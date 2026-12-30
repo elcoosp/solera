@@ -131,6 +131,7 @@ func soak(duration time.Duration, workers int, ledger string) error {
 		}(w)
 	}
 
+	start := time.Now()
 	tick := time.NewTicker(duration / 6)
 	defer tick.Stop()
 	var series []sample
@@ -141,7 +142,10 @@ func soak(duration time.Duration, workers int, ledger string) error {
 			series = append(series, sampleNow(&ops, &gets, &getsOK, &bad))
 			return finish(series, ledger)
 		case <-tick.C:
-			series = append(series, sampleNow(&ops, &gets, &getsOK, &bad))
+			s := sampleNow(&ops, &gets, &getsOK, &bad)
+			series = append(series, s)
+			fmt.Printf("soak sample t=%s ops=%d gets=%d getsOK=%d badReads=%d goroutines=%d heap=%dB fds=%d\n",
+				time.Since(start).Round(time.Second), s.ops, s.gets, s.getsOK, s.badReads, s.goroutines, s.heapBytes, s.fds)
 		}
 	}
 }
