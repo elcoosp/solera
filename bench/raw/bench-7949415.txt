@@ -1,0 +1,36 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/elcoosp/solera/internal/pool
+cpu: Apple M4
+BenchmarkPut-10        	  675242	      1577 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPut-10        	 1114545	      1098 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPut-10        	 1000000	      1270 ns/op	       0 B/op	       0 allocs/op
+BenchmarkGetHit-10     	21258706	        49.45 ns/op	       0 B/op	       0 allocs/op
+BenchmarkGetHit-10     	23893335	        48.60 ns/op	       0 B/op	       0 allocs/op
+BenchmarkGetHit-10     	23650951	        49.26 ns/op	       0 B/op	       0 allocs/op
+BenchmarkGetMiss-10    	27830926	        47.05 ns/op	       0 B/op	       0 allocs/op
+BenchmarkGetMiss-10    	27549289	        43.42 ns/op	       0 B/op	       0 allocs/op
+BenchmarkGetMiss-10    	28280458	        45.68 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRelease-10    	15655797	       102.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRelease-10    	14758854	        93.11 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRelease-10    	17000478	        99.21 ns/op	       0 B/op	       0 allocs/op
+BenchmarkDelete-10     	  606895	      3570 ns/op	       0 B/op	       0 allocs/op
+BenchmarkDelete-10     	  591537	      3534 ns/op	       0 B/op	       0 allocs/op
+BenchmarkDelete-10     	  428187	      3308 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/elcoosp/solera/internal/pool	23.139s
+goos: darwin
+goarch: arm64
+pkg: github.com/elcoosp/solera/internal/mover
+cpu: Apple M4
+BenchmarkMoverPutGet-10           	   54285	     36674 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMoverPutGet-10           	   28614	     45168 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMoverPutGet-10           	   16953	     59698 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   41715	     28365 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	   47199	     25632 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMoverDemotePromote-10    	  108798	     23707 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPipelineThroughput-10    	 6025815	       270.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPipelineThroughput-10    	 5679878	       311.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPipelineThroughput-10    	 8248171	       222.4 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/elcoosp/solera/internal/mover	18.586s
