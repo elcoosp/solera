@@ -123,13 +123,15 @@ type blockMeta struct {
 // DRAM copy: it never re-reads or re-appends the block. On startup New replays
 // the log to rebuild metadata (every recovered key starts on NVMe).
 type Mover struct {
-	mu       sync.Mutex
-	pool     *pool.Pool
-	seg      *segment.Segment
-	pol      *policy.Policy
-	meta     map[[32]byte]*blockMeta
-	dramTo   map[uint64][32]byte // arena offset -> key
-	traceSeq uint64
+	mu         sync.Mutex
+	pool       *pool.Pool
+	seg        *segment.Segment
+	pol        *policy.Policy
+	meta       map[[32]byte]*blockMeta
+	dramTo     map[uint64][32]byte // arena offset -> key
+	traceSeq   uint64
+	promoteMu  sync.Mutex
+	promoteBuf []byte // reusable payload buffer for NVMe promotions
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -391,12 +393,16 @@ func (m *Mover) Get(ctx context.Context, key [32]byte) (arena.Handle, error) {
 			_ = m.pool.FreeBlock(h)
 			return arena.Handle{}, fmt.Errorf("solera: pool data: %w", err)
 		}
-		_, src, err := m.seg.Read(nvmeOff, &key)
+		m.promoteMu.Lock()
+		_, src, err := m.seg.ReadInto(nvmeOff, &key, m.promoteBuf)
 		if err != nil {
+			m.promoteMu.Unlock()
 			_ = m.pool.FreeBlock(h)
 			return arena.Handle{}, fmt.Errorf("solera: segment read: %w", err)
 		}
+		m.promoteBuf = src
 		copy(data, src)
+		m.promoteMu.Unlock()
 
 		m.mu.Lock()
 		b = m.meta[key]

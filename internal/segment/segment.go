@@ -80,6 +80,8 @@ type Segment struct {
 	mu   sync.Mutex
 	size int64
 	max  int64
+	hdr  [headerSize]byte
+	crc  [32 + 8 + TraceIDSize]byte
 }
 
 // Open wraps an existing Device as a Segment starting at its current size.
@@ -110,16 +112,14 @@ func (s *Segment) Close() error {
 }
 
 // crcHeader computes CRC32C over key, length, flags, traceID and data.
-func crcHeader(key [32]byte, length uint32, flags Flags, traceID [TraceIDSize]byte, data []byte) uint32 {
-	h := crc32.New(crcTable)
-	_, _ = h.Write(key[:])
-	var meta [8]byte
-	binary.LittleEndian.PutUint32(meta[0:4], length)
-	binary.LittleEndian.PutUint32(meta[4:8], uint32(flags))
-	_, _ = h.Write(meta[:])
-	_, _ = h.Write(traceID[:])
-	_, _ = h.Write(data)
-	return h.Sum32()
+// Caller holds s.mu, which guards the shared input buffer.
+func (s *Segment) crcHeader(key [32]byte, length uint32, flags Flags, traceID [TraceIDSize]byte, data []byte) uint32 {
+	copy(s.crc[:32], key[:])
+	binary.LittleEndian.PutUint32(s.crc[32:36], length)
+	binary.LittleEndian.PutUint32(s.crc[36:40], uint32(flags))
+	copy(s.crc[40:56], traceID[:])
+	c := crc32.Update(0, crcTable, s.crc[:])
+	return crc32.Update(c, crcTable, data)
 }
 
 // Append writes a data record and returns its offset. It fsyncs the device
@@ -170,8 +170,8 @@ func (s *Segment) appendRecord(key [32]byte, data []byte, flags Flags, traceID [
 // writeRecordLocked writes one framed record at off and fsyncs. Caller holds
 // s.mu and has already checked that off+recordSize <= s.max.
 func (s *Segment) writeRecordLocked(off int64, key [32]byte, data []byte, flags Flags, traceID [TraceIDSize]byte) error {
-	crc := crcHeader(key, uint32(len(data)), flags, traceID, data)
-	var header [headerSize]byte
+	crc := s.crcHeader(key, uint32(len(data)), flags, traceID, data)
+	header := &s.hdr
 	copy(header[:32], key[:])
 	binary.LittleEndian.PutUint32(header[32:36], uint32(len(data)))
 	binary.LittleEndian.PutUint32(header[36:40], crc)
@@ -232,7 +232,23 @@ func (s *Segment) Rewrite(recs []RewriteRecord) ([]int64, error) {
 // returns ErrTorn; a key mismatch returns ErrKeyMismatch; a tombstone returns
 // ErrTombstone.
 func (s *Segment) Read(offset int64, expectKey *[32]byte) (key [32]byte, data []byte, err error) {
-	rec, err := s.ReadRecord(offset)
+	return s.ReadInto(offset, expectKey, nil)
+}
+
+// ReadRecord decodes and validates the record at offset.
+func (s *Segment) ReadRecord(offset int64) (Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readRecordLocked(offset)
+}
+
+// ReadInto reads the record at offset, using scratch for the payload when it is
+// large enough. The returned data slice aliases scratch and is only valid until
+// the next call reusing it.
+func (s *Segment) ReadInto(offset int64, expectKey *[32]byte, scratch []byte) (key [32]byte, data []byte, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.readRecordIntoLocked(offset, scratch)
 	if err != nil {
 		return rec.Key, nil, err
 	}
@@ -245,17 +261,14 @@ func (s *Segment) Read(offset int64, expectKey *[32]byte) (key [32]byte, data []
 	return rec.Key, rec.Data, nil
 }
 
-// ReadRecord decodes and validates the record at offset.
-func (s *Segment) ReadRecord(offset int64) (Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.readRecordLocked(offset)
+func (s *Segment) readRecordLocked(offset int64) (Record, error) {
+	return s.readRecordIntoLocked(offset, nil)
 }
 
-func (s *Segment) readRecordLocked(offset int64) (Record, error) {
+func (s *Segment) readRecordIntoLocked(offset int64, scratch []byte) (Record, error) {
 	var rec Record
-	var header [headerSize]byte
-	if _, err := s.dev.ReadAt(header[:], offset); err != nil {
+	header := s.hdr[:]
+	if _, err := s.dev.ReadAt(header, offset); err != nil {
 		return rec, fmt.Errorf("solera: segment read header at %d: %w", offset, err)
 	}
 	copy(rec.Key[:], header[:32])
@@ -272,12 +285,16 @@ func (s *Segment) readRecordLocked(offset int64) (Record, error) {
 		return rec, fmt.Errorf("solera: unknown record flags %#x: %w", rec.Flags, soleraerr.ErrSchemaIncompatible)
 	}
 	if length > 0 {
-		rec.Data = make([]byte, length)
+		if cap(scratch) >= int(length) {
+			rec.Data = scratch[:length]
+		} else {
+			rec.Data = make([]byte, length)
+		}
 		if _, err := s.dev.ReadAt(rec.Data, offset+headerSize); err != nil {
 			return rec, fmt.Errorf("solera: segment read data at %d: %w", offset+headerSize, err)
 		}
 	}
-	if crcHeader(rec.Key, length, rec.Flags, rec.TraceID, rec.Data) != crcStored {
+	if s.crcHeader(rec.Key, length, rec.Flags, rec.TraceID, rec.Data) != crcStored {
 		return rec, ErrTorn
 	}
 	return rec, nil
